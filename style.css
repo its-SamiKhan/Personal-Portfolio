@@ -143,7 +143,7 @@
 .scroll-top {
     position: fixed;
     right: 30px;
-    bottom: 84px;
+    bottom: 112px;
     width: 40px;
     height: 40px;
     background-color: var(--main-color);
@@ -2136,16 +2136,17 @@ textarea {
     transform: perspective(2500px) rotateY(0) !important;
 }
 
-/* Floating 2D / 3D Mode Switcher Pill (Right Corner) */
+/* Floating 2D / 3D Mode Switcher Pill (Right Corner, Vertical) */
 .mode-switcher-pill {
     position: fixed;
     right: 30px;
     bottom: 28px;
     z-index: 100;
     display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    padding: 0.45rem;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.35rem;
+    padding: 0.4rem;
     border-radius: 999px;
     background-color: rgba(var(--second-bg-color-rgb), 0.75);
     backdrop-filter: blur(12px);
@@ -2157,8 +2158,8 @@ textarea {
 .mode-pill-item {
     display: inline-flex;
     align-items: center;
-    gap: 0.55rem;
-    padding: 0.65rem 1.2rem;
+    justify-content: center;
+    padding: 0.7rem 0.9rem;
     border-radius: 999px;
     font-size: 1.25rem;
     font-weight: 500;
@@ -2235,12 +2236,12 @@ textarea {
     }
 
     .mode-pill-item {
-        padding: 0.55rem 1rem;
+        padding: 0.6rem 0.8rem;
         font-size: 1.15rem;
     }
 
     .scroll-top {
         right: 18px;
-        bottom: 72px;
+        bottom: 96px;
     }
 }
