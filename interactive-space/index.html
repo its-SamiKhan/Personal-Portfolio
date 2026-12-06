@@ -60,20 +60,46 @@
         </div>
 
         <div class="hud-top-right">
+          <button id="sector-map-toggle" class="hud-btn sector-progress-btn" title="Open Sector Map & Fast Travel (M)" aria-expanded="false">
+            <span class="progress-ring-dot"></span>
+            <span id="explored-count">0/6</span>
+            <span class="hide-sm">SECTORS</span>
+          </button>
+
           <div class="hud-pill zone-indicator">
             <span class="zone-label">SECTOR:</span>
             <span id="current-zone" class="zone-val">SURFACE 01</span>
           </div>
 
-          <button id="audio-toggle" class="hud-btn" title="Toggle Audio">
+          <button id="camera-toggle" class="hud-btn icon-only-btn" title="Switch Camera View (C)">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+              <circle cx="12" cy="13" r="4"></circle>
+            </svg>
+            <span id="camera-mode-label" class="hide-md">CHASE</span>
+          </button>
+
+          <button id="headlight-toggle" class="hud-btn icon-only-btn is-active" title="Toggle Headlights (H)" aria-pressed="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="4"></circle>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path>
+            </svg>
+          </button>
+
+          <button id="audio-toggle" class="hud-btn icon-only-btn" title="Toggle Audio" aria-pressed="true">
+            <svg id="audio-icon-on" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
               <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            </svg>
+            <svg id="audio-icon-off" class="is-hidden" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <line x1="23" y1="9" x2="17" y2="15"></line>
+              <line x1="17" y1="9" x2="23" y2="15"></line>
             </svg>
           </button>
 
           <a href="../index.html" class="hud-btn link-btn">
-            <span>Exit Sim</span>
+            <span class="hide-sm">Exit Sim</span>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <line x1="7" y1="17" x2="17" y2="7"></line>
               <polyline points="7 7 17 7 17 17"></polyline>
@@ -82,12 +108,54 @@
         </div>
       </header>
 
+      <!-- Active Waypoint Compass Pill -->
+      <div id="waypoint-banner" class="waypoint-banner hidden">
+        <span class="waypoint-dot" id="waypoint-dot"></span>
+        <span class="waypoint-label">NAV TARGET:</span>
+        <strong id="waypoint-name">CENTRAL HUB</strong>
+        <span id="waypoint-arrow" class="waypoint-arrow">↑</span>
+        <span id="waypoint-dist" class="waypoint-dist">0m</span>
+        <button id="waypoint-warp-btn" class="waypoint-mini-btn" title="Auto-Deploy to Target">WARP</button>
+        <button id="waypoint-clear-btn" class="waypoint-mini-btn" title="Clear Waypoint">&times;</button>
+      </div>
+
+      <!-- Sector Quick-Nav & Fast-Travel Drawer -->
+      <aside id="sector-drawer" class="sector-drawer hidden" aria-label="Lunar Sector Directory">
+        <div class="drawer-header">
+          <div>
+            <span class="drawer-kicker">ORBITAL NAVIGATION</span>
+            <h3>6 Lunar Districts</h3>
+          </div>
+          <button id="sector-drawer-close" class="drawer-close-btn" title="Close (M)">&times;</button>
+        </div>
+        <div id="sector-list" class="sector-list">
+          <!-- Populated dynamically via JS -->
+        </div>
+        <div class="drawer-footer-hint">
+          <span>Click any sector to set GPS waypoint or deploy rover directly.</span>
+        </div>
+      </aside>
+
       <!-- Dynamic Proximity Prompt (Shows when near station) -->
-      <div id="proximity-prompt" class="proximity-prompt hidden">
+      <div id="proximity-prompt" class="proximity-prompt hidden" role="button" tabindex="0">
         <div class="prompt-badge"><i class="fas fa-satellite"></i> CITY DETECTED</div>
         <h3 id="prompt-target-title">City 1: City Hall</h3>
         <div class="prompt-action">
-          <span class="key-cap">E</span> <span class="prompt-text">PRESS TO INSPECT</span>
+          <span class="key-cap">E</span> <span class="prompt-text">PRESS OR TAP TO INSPECT</span>
+        </div>
+      </div>
+
+      <!-- Mobile / Touch Driving Controls -->
+      <div id="touch-controls" class="touch-controls">
+        <div class="touch-steer-pad">
+          <button type="button" class="touch-btn" id="touch-left" aria-label="Steer Left">◀</button>
+          <button type="button" class="touch-btn" id="touch-right" aria-label="Steer Right">▶</button>
+        </div>
+        <div class="touch-action-pad">
+          <button type="button" class="touch-btn touch-interact hidden" id="mobile-interact-btn">INSPECT</button>
+          <button type="button" class="touch-btn touch-boost" id="touch-boost">BOOST</button>
+          <button type="button" class="touch-btn touch-brake" id="touch-brake">BRAKE</button>
+          <button type="button" class="touch-btn touch-gas" id="touch-gas">DRIVE</button>
         </div>
       </div>
 
@@ -100,12 +168,20 @@
             <span class="key-label">Drive</span>
           </div>
           <div class="key-group">
+            <span class="key-cap">SHIFT</span>
+            <span class="key-label">Boost</span>
+          </div>
+          <div class="key-group">
             <span class="key-cap">SPACE</span>
             <span class="key-label">Brake</span>
           </div>
           <div class="key-group">
+            <span class="key-cap">C / H</span>
+            <span class="key-label">Cam / Lights</span>
+          </div>
+          <div class="key-group">
             <span class="key-cap">E</span>
-            <span class="key-label">Interact</span>
+            <span class="key-label">Inspect</span>
           </div>
         </div>
 
@@ -117,15 +193,20 @@
               <div class="stat-value"><span id="speed-val">0</span> <small>KM/H</small></div>
             </div>
             <div class="stat-divider"></div>
+            <div class="stat-item boost-stat">
+              <span class="stat-label">BOOST</span>
+              <div class="boost-bar-track"><div id="boost-fill" class="boost-bar-fill"></div></div>
+            </div>
+            <div class="stat-divider"></div>
             <div class="stat-item">
               <span class="stat-label">RADAR</span>
-              <div id="radar-status" class="stat-value text-accent">ONLINE</div>
+              <div id="radar-status" class="stat-value text-accent">SCANNING</div>
             </div>
           </div>
 
-          <div class="radar-widget" title="Lunar Sector Radar">
+          <button type="button" id="radar-widget-btn" class="radar-widget" title="Click radar to open Sector Map (M)">
             <canvas id="radar-canvas" width="96" height="96"></canvas>
-          </div>
+          </button>
         </div>
       </footer>
 
@@ -147,7 +228,11 @@
                 <div id="modal-links" class="modal-links-container">
                     <!-- Links injected dynamically -->
                 </div>
-                <button id="modal-exit-btn" class="btn modal-action-btn">Resume Exploration</button>
+                <div class="modal-nav-actions">
+                    <button id="modal-prev-btn" class="btn modal-nav-btn" title="Previous Sector">← Prev</button>
+                    <button id="modal-next-btn" class="btn modal-nav-btn" title="Next Sector">Next →</button>
+                    <button id="modal-exit-btn" class="btn modal-action-btn">Resume Exploration</button>
+                </div>
             </div>
         </div>
     </div>

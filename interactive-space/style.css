@@ -40,6 +40,12 @@ html, body {
     height: 100vh;
     z-index: 1;
     display: block;
+    touch-action: none;
+    cursor: grab;
+}
+
+#game-canvas:active {
+    cursor: grabbing;
 }
 
 /* Orbital Spatial Loader Screen */
@@ -192,8 +198,14 @@ html, body {
 .hud-container button,
 .hud-container a,
 .hud-container .hud-pill,
-.hud-container .proximity-prompt {
+.hud-container .proximity-prompt,
+.hud-container .waypoint-banner,
+.hud-container .sector-drawer {
     pointer-events: auto;
+}
+
+.is-hidden {
+    display: none !important;
 }
 
 /* Glass Pill Base */
@@ -212,6 +224,7 @@ html, body {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 12px;
 }
 
 .hud-brand {
@@ -221,6 +234,8 @@ html, body {
     font-family: 'JetBrains Mono', monospace;
     font-size: 13px;
     letter-spacing: 0.06em;
+    white-space: nowrap;
+    flex-shrink: 0;
 }
 
 .status-dot {
@@ -253,7 +268,288 @@ html, body {
 .hud-top-right {
     display: flex;
     align-items: center;
+    gap: 8px;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    white-space: nowrap;
+}
+
+.sector-progress-btn {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    font-weight: 500;
+}
+
+.progress-ring-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #22c55e;
+    box-shadow: 0 0 8px rgba(34, 197, 94, 0.7);
+}
+
+.icon-only-btn {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.05em;
+}
+
+.hud-btn.is-active {
+    border-color: rgba(0, 240, 255, 0.45);
+    color: #00f0ff;
+    box-shadow: 0 0 14px rgba(0, 240, 255, 0.16);
+}
+
+.hud-btn.is-muted {
+    opacity: 0.5;
+}
+
+/* Waypoint Guidance Banner */
+.waypoint-banner {
+    position: fixed;
+    top: 76px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    background: rgba(8, 13, 24, 0.72);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(0, 240, 255, 0.32);
+    border-radius: 9999px;
+    padding: 6px 12px 6px 14px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    color: #e2e8f0;
+    z-index: 60;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+    transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.waypoint-banner.hidden {
+    opacity: 0;
+    pointer-events: none;
+    transform: translate(-50%, -10px);
+}
+
+.waypoint-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #00f0ff;
+    box-shadow: 0 0 10px currentColor;
+}
+
+.waypoint-label {
+    color: rgba(255, 255, 255, 0.45);
+    font-size: 10px;
+}
+
+.waypoint-arrow {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: rgba(0, 240, 255, 0.14);
+    border: 1px solid rgba(0, 240, 255, 0.35);
+    color: #00f0ff;
+    font-size: 12px;
+    transition: transform 0.08s linear;
+}
+
+.waypoint-dist {
+    color: #00f0ff;
+    font-weight: 600;
+}
+
+.waypoint-mini-btn {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #fff;
+    border-radius: 9999px;
+    padding: 3px 9px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.waypoint-mini-btn:hover {
+    background: #00f0ff;
+    color: #030712;
+    border-color: #00f0ff;
+}
+
+/* Sector Quick-Nav & Fast-Travel Drawer */
+.sector-drawer {
+    position: fixed;
+    top: 120px;
+    right: 32px;
+    width: 340px;
+    max-width: calc(100vw - 32px);
+    max-height: calc(100vh - 224px);
+    background: rgba(8, 13, 24, 0.88);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(0, 240, 255, 0.28);
+    border-radius: 18px;
+    padding: 16px;
+    z-index: 120;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+    display: flex;
+    flex-direction: column;
     gap: 12px;
+    transition: opacity 0.22s ease, transform 0.22s ease;
+}
+
+.sector-drawer.hidden {
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(-10px);
+}
+
+.drawer-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: 10px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.drawer-kicker {
+    display: block;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 9px;
+    letter-spacing: 0.14em;
+    color: #00f0ff;
+    margin-bottom: 2px;
+}
+
+.drawer-header h3 {
+    font-size: 15px;
+    font-weight: 600;
+    color: #fff;
+}
+
+.drawer-close-btn {
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: #cbd5e1;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.drawer-close-btn:hover {
+    color: #00f0ff;
+    border-color: #00f0ff;
+}
+
+.sector-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    overflow-y: auto;
+    padding-right: 2px;
+}
+
+.sector-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.sector-item:hover,
+.sector-item.is-target {
+    background: rgba(0, 240, 255, 0.07);
+    border-color: rgba(0, 240, 255, 0.35);
+}
+
+.sector-item-info {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.sector-swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.sector-item-name {
+    font-size: 12px;
+    font-weight: 600;
+    color: #f8fafc;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.sector-item-meta {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    color: rgba(255, 255, 255, 0.5);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.sector-visited-tag {
+    color: #22c55e;
+    font-weight: 600;
+}
+
+.sector-item-actions {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.sector-act-btn {
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #e2e8f0;
+    border-radius: 8px;
+    padding: 5px 8px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.sector-act-btn:hover {
+    background: rgba(0, 240, 255, 0.2);
+    border-color: #00f0ff;
+    color: #fff;
+}
+
+.sector-act-btn.warp-btn {
+    border-color: rgba(0, 240, 255, 0.35);
+    color: #00f0ff;
+}
+
+.drawer-footer-hint {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    color: rgba(255, 255, 255, 0.42);
+    text-align: center;
+    padding-top: 4px;
 }
 
 .zone-indicator {
@@ -297,16 +593,22 @@ html, body {
     bottom: 12%;
     left: 50%;
     transform: translateX(-50%);
-    background: rgba(10, 15, 25, 0.6);
+    background: rgba(10, 15, 25, 0.68);
     backdrop-filter: blur(16px);
     -webkit-backdrop-filter: blur(16px);
-    border: 1px solid rgba(0, 240, 255, 0.4);
+    border: 1px solid rgba(0, 240, 255, 0.45);
     border-radius: 9999px;
     padding: 10px 24px;
     text-align: center;
     box-shadow: 0 0 25px rgba(0, 240, 255, 0.25);
-    transition: opacity 0.3s ease, transform 0.3s ease;
+    transition: opacity 0.3s ease, transform 0.3s ease, border-color 0.2s ease;
     z-index: 100;
+    cursor: pointer;
+}
+
+.proximity-prompt:hover {
+    border-color: #00f0ff;
+    box-shadow: 0 0 32px rgba(0, 240, 255, 0.4);
 }
 
 .proximity-prompt.hidden {
@@ -403,16 +705,116 @@ html, body {
 .radar-widget {
     width: 96px;
     height: 96px;
+    padding: 0;
     border-radius: 50%;
-    background: rgba(6, 10, 20, 0.65);
+    background: rgba(6, 10, 20, 0.68);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
-    border: 1px solid rgba(0, 240, 255, 0.3);
-    box-shadow: 0 0 20px rgba(0, 240, 255, 0.12), inset 0 0 18px rgba(0, 240, 255, 0.08);
+    border: 1px solid rgba(0, 240, 255, 0.35);
+    box-shadow: 0 0 20px rgba(0, 240, 255, 0.14), inset 0 0 18px rgba(0, 240, 255, 0.08);
     overflow: hidden;
     display: flex;
     align-items: center;
     justify-content: center;
+    cursor: pointer;
+    transition: transform 0.2s ease, border-color 0.2s ease;
+}
+
+.radar-widget:hover {
+    transform: scale(1.04);
+    border-color: #00f0ff;
+}
+
+.boost-stat {
+    min-width: 58px;
+}
+
+.boost-bar-track {
+    width: 60px;
+    height: 6px;
+    border-radius: 9999px;
+    background: rgba(255, 255, 255, 0.1);
+    overflow: hidden;
+    margin-top: 4px;
+}
+
+.boost-bar-fill {
+    width: 100%;
+    height: 100%;
+    border-radius: 9999px;
+    background: linear-gradient(90deg, #00f0ff, #38bdf8);
+    box-shadow: 0 0 8px rgba(0, 240, 255, 0.6);
+    transition: width 0.08s linear;
+}
+
+/* Mobile / Touch Driving Controls */
+.touch-controls {
+    display: none;
+    position: fixed;
+    left: 16px;
+    right: 16px;
+    bottom: 92px;
+    justify-content: space-between;
+    align-items: flex-end;
+    pointer-events: none;
+    z-index: 80;
+}
+
+.touch-steer-pad,
+.touch-action-pad {
+    display: flex;
+    gap: 10px;
+    pointer-events: auto;
+}
+
+.touch-btn {
+    min-width: 54px;
+    height: 54px;
+    padding: 0 14px;
+    border-radius: 16px;
+    background: rgba(10, 15, 25, 0.62);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #f8fafc;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: transform 0.1s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.touch-btn.is-pressed {
+    transform: scale(0.94);
+    background: rgba(0, 240, 255, 0.25);
+    border-color: #00f0ff;
+}
+
+.touch-gas {
+    border-color: rgba(0, 240, 255, 0.45);
+    color: #00f0ff;
+}
+
+.touch-brake {
+    border-color: rgba(239, 68, 68, 0.45);
+    color: #fca5a5;
+}
+
+.touch-boost {
+    border-color: rgba(245, 158, 11, 0.45);
+    color: #fcd34d;
+}
+
+.touch-interact {
+    background: rgba(0, 240, 255, 0.2);
+    border-color: #00f0ff;
+    color: #fff;
+    box-shadow: 0 0 18px rgba(0, 240, 255, 0.3);
+}
+
+.touch-interact.hidden {
+    display: none;
 }
 
 #radar-canvas {
@@ -603,6 +1005,31 @@ html, body {
     color: #000;
 }
 
+.modal-nav-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+    margin-left: auto;
+}
+
+.modal-nav-btn {
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #cbd5e1;
+    padding: 0.65rem 1rem;
+    border-radius: 9999px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.78rem;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.modal-nav-btn:hover {
+    border-color: var(--cyan-accent);
+    color: #fff;
+}
+
 .modal-action-btn {
     background: rgba(255, 255, 255, 0.1);
     border: 1px solid rgba(255, 255, 255, 0.2);
@@ -618,4 +1045,184 @@ html, body {
 
 .modal-action-btn:hover {
     background: rgba(255, 255, 255, 0.2);
+}
+
+/* ==========================================================================
+   RESPONSIVE HUD & TOUCH DEVICE ADAPTATIONS
+   ========================================================================== */
+@media (max-width: 980px) {
+    .hud-container {
+        padding: 16px 18px;
+    }
+
+    .hide-md {
+        display: none;
+    }
+
+    .controls-pill {
+        gap: 12px;
+        padding: 7px 14px;
+    }
+
+    .telemetry-group {
+        gap: 12px;
+        padding: 8px 14px;
+    }
+
+    .radar-widget,
+    #radar-canvas {
+        width: 82px;
+        height: 82px;
+    }
+}
+
+@media (hover: none) and (pointer: coarse), (max-width: 768px) {
+    .controls-pill {
+        display: none;
+    }
+
+    .touch-controls {
+        display: flex;
+    }
+
+    .hud-footer {
+        justify-content: flex-end;
+    }
+
+    .proximity-prompt {
+        bottom: 162px;
+        padding: 8px 18px;
+        max-width: calc(100vw - 32px);
+    }
+
+    .proximity-prompt h3 {
+        font-size: 0.95rem;
+    }
+
+    .proximity-prompt .key-cap,
+    .touch-interact {
+        display: none !important;
+    }
+}
+
+@media (max-width: 640px) {
+    .hud-container {
+        padding: 12px 14px;
+    }
+
+    .brand-divider,
+    .brand-sub,
+    .hide-sm {
+        display: none;
+    }
+
+    .hud-brand {
+        font-size: 11px;
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+
+    .hud-top-right {
+        gap: 5px;
+    }
+
+    .zone-indicator {
+        padding: 6px 10px;
+        font-size: 10px;
+    }
+
+    .zone-label {
+        display: none;
+    }
+
+    .hud-btn {
+        padding: 7px 10px;
+        font-size: 11px;
+    }
+
+    .waypoint-banner {
+        top: 62px;
+        max-width: calc(100vw - 24px);
+        padding: 5px 10px;
+        gap: 6px;
+        font-size: 10px;
+    }
+
+    .waypoint-label {
+        display: none;
+    }
+
+    .sector-drawer {
+        top: 62px;
+        right: 12px;
+        left: 12px;
+        width: auto;
+        max-height: calc(100vh - 150px);
+    }
+
+    .hud-telemetry-wrap {
+        width: 100%;
+        justify-content: space-between;
+        align-items: flex-end;
+    }
+
+    .telemetry-group {
+        padding: 7px 11px;
+        gap: 10px;
+    }
+
+    .boost-stat,
+    .telemetry-group .stat-divider:nth-of-type(2) {
+        display: none;
+    }
+
+    .stat-value {
+        font-size: 13px;
+    }
+
+    .radar-widget,
+    #radar-canvas {
+        width: 72px;
+        height: 72px;
+    }
+
+    .touch-controls {
+        bottom: 98px;
+        left: 12px;
+        right: 12px;
+    }
+
+    .touch-btn {
+        min-width: 48px;
+        height: 48px;
+        padding: 0 11px;
+        border-radius: 14px;
+        font-size: 10px;
+    }
+
+    .modal-overlay {
+        padding: 0.75rem;
+    }
+
+    .modal-header {
+        padding: 1.4rem 1.25rem 1rem;
+    }
+
+    .modal-header h2 {
+        font-size: 1.35rem;
+    }
+
+    .modal-body {
+        padding: 1.2rem 1.25rem;
+        font-size: 0.92rem;
+    }
+
+    .modal-footer {
+        padding: 1rem 1.25rem;
+    }
+
+    .modal-link-btn {
+        padding: 0.55rem 1rem;
+        font-size: 0.78rem;
+    }
 }

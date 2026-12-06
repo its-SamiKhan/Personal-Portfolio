@@ -114,12 +114,47 @@ const STATIONS_DATA = {
 // 2. WORLD CONSTANTS, COLLIDERS & VEHICLE STATE
 // ==========================================================================
 let scene, camera, renderer, clock;
+let sunLight = null;
 let rover, wheels = [], wheelPivots = [], shocks = [], controlArms = [];
+let roverSpotLights = [], headlightCones = [], thrusterFlames = [];
 let rearLightMat = null;
 let stationBeacons = [];
 let rotatingElements = [];
+let pulsingPads = [];
+let clickableTargets = [];
 let keys = {};
 let activeStationNear = null;
+
+// Interactive HUD, Waypoint, Camera & Exploration State
+let isModalOpen = false;
+let currentModalStationId = null;
+let isSectorDrawerOpen = false;
+let activeWaypointId = null;
+let radarSweepAngle = 0;
+let lastSpeedText = '';
+let lastZoneId = '';
+let lastRadarStatus = '';
+const visitedStations = new Set();
+
+const CAMERA_MODES = ['CHASE', 'CLOSE', 'DRONE'];
+let cameraModeIndex = 0;
+let headlightsEnabled = true;
+
+const cameraOrbit = {
+    dragging: false,
+    moved: false,
+    pointerId: null,
+    startX: 0,
+    startY: 0,
+    lastX: 0,
+    lastY: 0,
+    yawOffset: 0,
+    pitchOffset: 0,
+    zoom: 1.0,
+    idleTimer: 0
+};
+
+const hudRefs = {};
 
 // Dust particle pool
 const dustParticles = [];
@@ -172,11 +207,14 @@ const vehicle = {
     steerAngle: 0,
     visualRollBias: 0,
     maxSpeed: 76.0,     // corresponds to 118 KM/H
+    boostSpeed: 98.0,   // corresponds to ~152 KM/H with Shift boost
     acceleration: 44.0, // units/s^2
     brakeForce: 68.0,
     coastDrag: 14.0,
     reverseMax: -26.0,
     maxSteering: 2.35,  // rad/sec at cruising speed
+    boostEnergy: 1.0,   // 0..1 turbo gauge
+    isBoosting: false,
     grounded: true
 };
 
@@ -306,6 +344,82 @@ function createHelipadTexture() {
     return tex;
 }
 
+function createEarthTexture() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+
+    // Deep ocean gradient
+    const grad = ctx.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, '#0c4a6e');
+    grad.addColorStop(0.5, '#0369a1');
+    grad.addColorStop(1, '#0c4a6e');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 256);
+
+    // Stylized continental landmasses
+    ctx.fillStyle = '#15803d';
+    const blobs = [
+        [90, 95, 42, 24], [125, 130, 28, 35], [240, 82, 55, 28],
+        [270, 128, 36, 40], [360, 92, 65, 32], [410, 155, 30, 20]
+    ];
+    blobs.forEach(([bx, by, rx, ry]) => {
+        ctx.beginPath();
+        ctx.ellipse(bx, by, rx, ry, 0.25, 0, Math.PI * 2);
+        ctx.fill();
+    });
+
+    // Swirling atmospheric cloud bands
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.35)';
+    for (let i = 0; i < 24; i++) {
+        const cx = Math.random() * 512;
+        const cy = 24 + Math.random() * 208;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, 22 + Math.random() * 48, 4 + Math.random() * 7, 0.1, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    return new THREE.CanvasTexture(canvas);
+}
+
+function createCityLabelSprite(title, subtitle, accentHex) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+
+    ctx.clearRect(0, 0, 512, 128);
+
+    // Glass pill backing
+    ctx.fillStyle = 'rgba(6, 10, 20, 0.78)';
+    ctx.strokeStyle = accentHex;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(16, 16, 480, 96, 22);
+    } else {
+        ctx.rect(16, 16, 480, 96);
+    }
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = accentHex;
+    ctx.font = 'bold 20px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(subtitle, 256, 52);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 30px "Inter", sans-serif';
+    ctx.fillText(title, 256, 90);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false });
+    const sprite = new THREE.Sprite(mat);
+    sprite.scale.set(42, 10.5, 1);
+    return sprite;
+}
+
 // ==========================================================================
 // 4. COLLISION SOLVER WITH SMOOTH SLIDING & BORDER GATES
 // ==========================================================================
@@ -383,11 +497,12 @@ function resolveCollisions(nextX, nextZ, carRadius = 2.3) {
                 const normAngle = (angle + Math.PI * 2) % (Math.PI * 2);
 
                 let isAtOpenGate = false;
+                const gateOpenHalf = cb.gateHalfWidth || 0.15;
                 for (let g = 0; g < cb.gates.length; g++) {
                     const normG = (cb.gates[g] + Math.PI * 2) % (Math.PI * 2);
                     let diff = Math.abs(normAngle - normG);
                     if (diff > Math.PI) diff = Math.PI * 2 - diff;
-                    if (diff < 0.23) {
+                    if (diff < gateOpenHalf) {
                         isAtOpenGate = true;
                         break;
                     }
@@ -416,26 +531,64 @@ function resolveCollisions(nextX, nextZ, carRadius = 2.3) {
 
 // ==========================================================================
 // 5. PROCEDURAL LUNAR TERRAIN HEIGHT EQUATION: Y = f(X, Z)
-//    Includes smooth flat city pads so walls, roads & buildings never float
+//    Includes smooth flat city pads & graded highway roadbeds (zero floating!)
 // ==========================================================================
-function getTerrainHeight(x, z) {
+const HIGHWAY_SEGMENTS = (() => {
+    const segs = [];
+    const hub = CITIES_CONFIG[0];
+    const outer = CITIES_CONFIG.slice(1);
+
+    function addSeg(cA, cB, halfW) {
+        const dx = cB.x - cA.x;
+        const dz = cB.z - cA.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 1) return;
+        const ux = dx / dist;
+        const uz = dz / dist;
+        const sOff = cA.radius - 16;
+        const eOff = cB.radius - 16;
+        if (dist <= sOff + eOff) return;
+        const x1 = cA.x + ux * sOff;
+        const z1 = cA.z + uz * sOff;
+        const x2 = cB.x - ux * eOff;
+        const z2 = cB.z - uz * eOff;
+        const segDx = x2 - x1;
+        const segDz = z2 - z1;
+        segs.push({
+            x1, z1, x2, z2,
+            dx: segDx, dz: segDz,
+            lenSq: segDx * segDx + segDz * segDz,
+            halfW
+        });
+    }
+
+    outer.forEach(t => addSeg(hub, t, 7.5));
+    for (let i = 0; i < outer.length; i++) {
+        addSeg(outer[i], outer[(i + 1) % outer.length], 7.0);
+    }
+    return segs;
+})();
+
+function getRawSurfaceHeight(x, z, includeCraters = true) {
     let h = Math.sin(x * 0.011) * Math.cos(z * 0.011) * 4.8
           + Math.sin(x * 0.032 + 1.2) * Math.sin(z * 0.032) * 2.6
           + Math.cos(x * 0.005 - z * 0.006) * 2.4;
 
-    for (let i = 0; i < LUNAR_CRATERS.length; i++) {
-        const c = LUNAR_CRATERS[i];
-        const dx = x - c.x;
-        const dz = z - c.z;
-        const dist = Math.sqrt(dx * dx + dz * dz);
+    if (includeCraters) {
+        for (let i = 0; i < LUNAR_CRATERS.length; i++) {
+            const c = LUNAR_CRATERS[i];
+            const dx = x - c.x;
+            const dz = z - c.z;
+            const dist = Math.sqrt(dx * dx + dz * dz);
 
-        if (dist < c.radius) {
-            const normDist = dist / c.radius;
-            if (normDist < 0.72) {
-                h -= (1 - Math.pow(normDist / 0.72, 2)) * c.depth;
-            } else {
-                const rimFactor = (normDist - 0.72) / 0.28;
-                h += Math.sin(rimFactor * Math.PI) * (c.depth * 0.42);
+            if (dist < c.radius) {
+                const normDist = dist / c.radius;
+                if (normDist < 0.72) {
+                    h -= (1 - Math.pow(normDist / 0.72, 2)) * c.depth;
+                } else {
+                    const rimFactor = (normDist - 0.72) / 0.28;
+                    h += Math.sin(rimFactor * Math.PI) * (c.depth * 0.42);
+                }
             }
         }
     }
@@ -466,6 +619,50 @@ function getTerrainHeight(x, z) {
     return h;
 }
 
+function getTerrainHeight(x, z) {
+    // Fast exact return inside any flat city pad
+    for (let i = 0; i < CITIES_CONFIG.length; i++) {
+        const pad = CITIES_CONFIG[i];
+        if (Math.hypot(x - pad.x, z - pad.z) <= pad.radius + 4) {
+            return pad.padH;
+        }
+    }
+
+    let h = getRawSurfaceHeight(x, z, true);
+
+    // Grade smooth cross-level roadbeds under every inter-city highway
+    let totalW = 0;
+    let weightedH = 0;
+    let maxBlend = 0;
+    const apronWidth = 14.0;
+
+    for (let i = 0; i < HIGHWAY_SEGMENTS.length; i++) {
+        const seg = HIGHWAY_SEGMENTS[i];
+        const t = Math.max(0, Math.min(1, ((x - seg.x1) * seg.dx + (z - seg.z1) * seg.dz) / seg.lenSq));
+        const px = seg.x1 + seg.dx * t;
+        const pz = seg.z1 + seg.dz * t;
+        const dist = Math.hypot(x - px, z - pz);
+        const outerR = seg.halfW + apronWidth;
+
+        if (dist < outerR) {
+            const w = dist <= seg.halfW
+                ? 1.0
+                : 0.5 + 0.5 * Math.cos(((dist - seg.halfW) / apronWidth) * Math.PI);
+            const roadH = getRawSurfaceHeight(px, pz, false);
+            weightedH += roadH * w;
+            totalW += w;
+            if (w > maxBlend) maxBlend = w;
+        }
+    }
+
+    if (totalW > 0) {
+        const targetRoadH = weightedH / totalW;
+        h = h + (targetRoadH - h) * maxBlend;
+    }
+
+    return h;
+}
+
 // ==========================================================================
 // 6. INITIALIZATION
 // ==========================================================================
@@ -477,6 +674,7 @@ window.addEventListener('DOMContentLoaded', () => {
     createLunarRoadways();
     createOffroadCybertruck();
     createDustPool();
+    initHUD();
     setupEventListeners();
     animate();
 
@@ -518,40 +716,44 @@ function initScene() {
     renderer.toneMappingExposure = 1.05;
 
     // Deep-Space Balanced Lighting (Realistic Lunar Contrast, Zero Cyan Wash)
-    const hemiLight = new THREE.HemisphereLight(0x7c8ea6, 0x0b0f19, 0.65);
+    const hemiLight = new THREE.HemisphereLight(0x8da2bc, 0x090d16, 0.62);
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight(0xfff6e5, 1.95);
-    sunLight.position.set(320, 460, 260);
+    sunLight = new THREE.DirectionalLight(0xfff6e5, 2.05);
+    sunLight.position.set(150, 220, 120);
     sunLight.castShadow = true;
-    sunLight.shadow.mapSize.width = 1024;
-    sunLight.shadow.mapSize.height = 1024;
-    const d = 420;
+    sunLight.shadow.mapSize.width = 2048;
+    sunLight.shadow.mapSize.height = 2048;
+    const d = 165;
     sunLight.shadow.camera.left = -d;
     sunLight.shadow.camera.right = d;
     sunLight.shadow.camera.top = d;
     sunLight.shadow.camera.bottom = -d;
-    sunLight.shadow.bias = -0.0006;
+    sunLight.shadow.camera.near = 20;
+    sunLight.shadow.camera.far = 650;
+    sunLight.shadow.bias = -0.0005;
     scene.add(sunLight);
+    scene.add(sunLight.target);
 
     // Subtle cool Earthshine rim fill
-    const earthshine = new THREE.DirectionalLight(0x38bdf8, 0.42);
+    const earthshine = new THREE.DirectionalLight(0x38bdf8, 0.44);
     earthshine.position.set(-280, 180, -240);
     scene.add(earthshine);
 
-    // Distant Glowing Planet Earth in the Northern Sky
+    // Distant Textured Planet Earth in the Northern Sky
     const earthGroup = new THREE.Group();
     earthGroup.position.set(-520, 340, -1100);
     const earthMesh = new THREE.Mesh(
-        new THREE.SphereGeometry(95, 32, 24),
-        new THREE.MeshBasicMaterial({ color: 0x0c4a6e })
+        new THREE.SphereGeometry(95, 36, 28),
+        new THREE.MeshStandardMaterial({ map: createEarthTexture(), roughness: 0.7, metalness: 0.05, emissive: 0x082f49, emissiveIntensity: 0.35 })
     );
     const earthAtmo = new THREE.Mesh(
-        new THREE.SphereGeometry(101, 32, 24),
-        new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.22, side: THREE.BackSide })
+        new THREE.SphereGeometry(102, 32, 24),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.2, side: THREE.BackSide })
     );
     earthGroup.add(earthMesh, earthAtmo);
     scene.add(earthGroup);
+    rotatingElements.push({ mesh: earthMesh, speed: 0.03 });
 }
 
 // ==========================================================================
@@ -572,7 +774,7 @@ function createRealisticMoonSurface() {
     scene.add(new THREE.Points(starGeo, starMat));
 
     // Lunar Surface with Vertex Colors (Dark Crater Bowls, Slate Plains, Dusty Highlands)
-    const terrainGeo = new THREE.PlaneGeometry(1600, 1600, 128, 128);
+    const terrainGeo = new THREE.PlaneGeometry(1600, 1600, 220, 220);
     terrainGeo.rotateX(-Math.PI / 2);
 
     const pos = terrainGeo.attributes.position;
@@ -629,8 +831,17 @@ function createRealisticMoonSurface() {
                 break;
             }
         }
-        // Also keep main North-South & East-West approaches clear of rocks
-        if (insideCity || (Math.abs(rx) < 16 && rz < 40 && rz > -500)) continue;
+        // Keep highways & main approaches clear of boulders
+        let onHighway = false;
+        for (let i = 0; i < HIGHWAY_SEGMENTS.length; i++) {
+            const seg = HIGHWAY_SEGMENTS[i];
+            const t = Math.max(0, Math.min(1, ((rx - seg.x1) * seg.dx + (rz - seg.z1) * seg.dz) / seg.lenSq));
+            if (Math.hypot(rx - (seg.x1 + seg.dx * t), rz - (seg.z1 + seg.dz * t)) < seg.halfW + 6) {
+                onHighway = true;
+                break;
+            }
+        }
+        if (insideCity || onHighway || (Math.abs(rx) < 16 && rz < 40 && rz > -500)) continue;
 
         const ry = getTerrainHeight(rx, rz);
         const rock = new THREE.Mesh(rockGeo, rockMat);
@@ -649,99 +860,109 @@ function createRealisticMoonSurface() {
 // ==========================================================================
 // 9. CITY BORDERS WITH OVERHEAD HIGHWAY GATE ARCHES
 // ==========================================================================
-function buildCityBorderWithRoadGates(group, c) {
-    let rawGates = [];
-    if (c.id === 'city_1_hub') {
-        rawGates = [
-            Math.atan2(260, 300), Math.atan2(-100, 420), Math.atan2(-480, 0),
-            Math.atan2(-100, -420), Math.atan2(260, -300),
-            0, Math.PI / 2, Math.PI, -Math.PI / 2
-        ];
-    } else if (c.id === 'city_2_academic') {
-        rawGates = [
-            Math.atan2(-260, -300), Math.atan2(-360, 120), Math.atan2(0, -600),
-            0, Math.PI / 2, Math.PI, -Math.PI / 2
-        ];
-    } else if (c.id === 'city_3_techpark') {
-        rawGates = [
-            Math.atan2(100, -420), Math.atan2(360, -120), Math.atan2(-380, -420),
-            0, Math.PI / 2, Math.PI, -Math.PI / 2
-        ];
-    } else if (c.id === 'city_4_experience') {
-        rawGates = [
-            Math.atan2(480, 0), Math.atan2(380, 420), Math.atan2(380, -420),
-            0, Math.PI / 2, Math.PI, -Math.PI / 2
-        ];
-    } else if (c.id === 'city_5_rnd') {
-        rawGates = [
-            Math.atan2(100, 420), Math.atan2(-380, 420), Math.atan2(360, 120),
-            0, Math.PI / 2, Math.PI, -Math.PI / 2
-        ];
-    } else {
-        rawGates = [
-            Math.atan2(-260, 300), Math.atan2(-360, -120), Math.atan2(0, 600),
-            0, Math.PI / 2, Math.PI, -Math.PI / 2
-        ];
+function getCityConnectedNeighbors(cityId) {
+    const hub = CITIES_CONFIG[0];
+    const outer = CITIES_CONFIG.slice(1);
+    if (cityId === hub.id) return outer;
+
+    const idx = outer.findIndex(o => o.id === cityId);
+    if (idx === -1) return [];
+    const prev = outer[(idx - 1 + outer.length) % outer.length];
+    const next = outer[(idx + 1) % outer.length];
+    return [hub, prev, next];
+}
+
+function buildPerimeterArcGeometry(radius, yBottom, yTop, startAngle, endAngle, segs) {
+    const positions = [];
+    const indices = [];
+
+    for (let s = 0; s <= segs; s++) {
+        const a = startAngle + (endAngle - startAngle) * (s / segs);
+        const x = Math.cos(a) * radius;
+        const z = Math.sin(a) * radius;
+        positions.push(x, yBottom, z);
+        positions.push(x, yTop, z);
+
+        if (s < segs) {
+            const i0 = s * 2;
+            const i1 = i0 + 1;
+            const i2 = i0 + 2;
+            const i3 = i0 + 3;
+            indices.push(i0, i2, i1);
+            indices.push(i1, i2, i3);
+        }
     }
 
-    const normGates = [];
-    rawGates.forEach(g => {
-        const angle = (g + Math.PI * 2) % (Math.PI * 2);
-        if (!normGates.some(existing => {
-            let diff = Math.abs(existing - angle);
-            if (diff > Math.PI) diff = Math.PI * 2 - diff;
-            return diff < 0.35;
-        })) {
-            normGates.push(angle);
-        }
-    });
-    normGates.sort((a, b) => a - b);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+}
+
+function buildCityBorderWithRoadGates(group, c) {
+    const neighbors = getCityConnectedNeighbors(c.id);
+    const normGates = neighbors
+        .map(nb => (Math.atan2(nb.z - c.z, nb.x - c.x) + Math.PI * 2) % (Math.PI * 2))
+        .sort((a, b) => a - b);
 
     const radius = c.radius - 0.2;
+    const gateHalfWidth = 0.16; // ~29 units clear span at r=90..95 (road is 15 units wide)
+
     gameColliders.cityBorders.push({
         x: c.x,
         z: c.z,
         radius: radius,
-        gates: normGates
+        gates: normGates,
+        gateHalfWidth: gateHalfWidth - 0.015
     });
 
-    const gateHalfWidth = 0.21;
     const barrierMat = new THREE.MeshBasicMaterial({
         color: c.color,
         transparent: true,
-        opacity: 0.38,
-        side: THREE.DoubleSide
+        opacity: 0.34,
+        side: THREE.DoubleSide,
+        depthWrite: false
     });
     const topRailMat = new THREE.MeshBasicMaterial({ color: c.color });
     const pylonMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.85, roughness: 0.25 });
 
+    // Build Perimeter Wall & Laser Rails strictly BETWEEN gates using exact (cos, sin) angles
     for (let i = 0; i < normGates.length; i++) {
         const currentGate = normGates[i];
         const nextGate = normGates[(i + 1) % normGates.length];
 
         let startAngle = currentGate + gateHalfWidth;
         let endAngle = nextGate - gateHalfWidth;
-        if (endAngle < startAngle) endAngle += Math.PI * 2;
+        if (endAngle <= startAngle) endAngle += Math.PI * 2;
 
         const thetaLength = endAngle - startAngle;
-        if (thetaLength < 0.08) continue;
+        if (thetaLength < 0.05) continue;
 
-        const segs = Math.max(6, Math.floor(thetaLength * 12));
+        const segs = Math.max(8, Math.ceil(thetaLength * 18));
 
-        // Translucent force-field fence
-        const wallGeo = new THREE.CylinderGeometry(radius, radius, 3.2, segs, 1, true, startAngle, thetaLength);
-        const wallMesh = new THREE.Mesh(wallGeo, barrierMat);
-        wallMesh.position.y = 1.6;
+        // Translucent force-field barrier between gates (zero wall across any gate!)
+        const wallMesh = new THREE.Mesh(
+            buildPerimeterArcGeometry(radius, 0.0, 3.2, startAngle, endAngle, segs),
+            barrierMat
+        );
         group.add(wallMesh);
 
-        // Crisp glowing top & bottom perimeter laser rails
-        const railGeo = new THREE.CylinderGeometry(radius, radius, 0.28, segs, 1, true, startAngle, thetaLength);
-        const topRail = new THREE.Mesh(railGeo, topRailMat);
-        topRail.position.y = 3.25;
+        // Crisp glowing top & bottom laser rails
+        const topRail = new THREE.Mesh(
+            buildPerimeterArcGeometry(radius, 3.12, 3.42, startAngle, endAngle, segs),
+            topRailMat
+        );
         group.add(topRail);
+
+        const bottomRail = new THREE.Mesh(
+            buildPerimeterArcGeometry(radius, 0.05, 0.28, startAngle, endAngle, segs),
+            topRailMat
+        );
+        group.add(bottomRail);
     }
 
-    // Architectural Gate Portals with Overhead Span Beam
+    // Architectural Gate Portals Framing Each Connected Highway
     const pylonGeo = new THREE.BoxGeometry(2.0, 9.5, 2.0);
     const capGeo = new THREE.BoxGeometry(2.4, 0.6, 2.4);
 
@@ -763,17 +984,20 @@ function buildCityBorderWithRoadGates(group, c) {
             const cap = new THREE.Mesh(capGeo, topRailMat);
             cap.position.set(px, 9.6, pz);
             group.add(cap);
+
+            // Solid pylon collider
+            gameColliders.circles.push({ x: c.x + px, z: c.z + pz, radius: 1.25 });
         });
 
         // Overhead Gate Arch Crossbeam
         const span = Math.hypot(x2 - x1, z2 - z1);
-        const beamGeo = new THREE.BoxGeometry(span + 1.5, 0.9, 1.4);
+        const beamGeo = new THREE.BoxGeometry(span + 1.8, 0.9, 1.4);
         const beam = new THREE.Mesh(beamGeo, pylonMat);
         beam.position.set((x1 + x2) * 0.5, 9.2, (z1 + z2) * 0.5);
         beam.rotation.y = -Math.atan2(z2 - z1, x2 - x1);
         group.add(beam);
 
-        const stripGeo = new THREE.BoxGeometry(span - 1.5, 0.3, 1.5);
+        const stripGeo = new THREE.BoxGeometry(span - 1.2, 0.3, 1.5);
         const strip = new THREE.Mesh(stripGeo, topRailMat);
         strip.position.copy(beam.position);
         strip.position.y -= 0.4;
@@ -789,14 +1013,16 @@ function create6CitiesMap() {
     gameColliders.boxes = [];
     gameColliders.cityBorders = [];
     stationBeacons = [];
-    rotatingElements = [];
+    pulsingPads = [];
+    clickableTargets = [];
 
     const helipadTex = createHelipadTexture();
 
-    CITIES_CONFIG.forEach(c => {
+    CITIES_CONFIG.forEach((c, cityIdx) => {
         const terrainY = getTerrainHeight(c.x, c.z);
         const group = new THREE.Group();
         group.position.set(c.x, terrainY, c.z);
+        group.userData.cityId = c.id;
 
         buildCityBorderWithRoadGates(group, c);
 
@@ -947,6 +1173,15 @@ function create6CitiesMap() {
             nozzle.position.set(38, 3.5, -38);
             group.add(nozzle);
 
+            // Rocket Thruster Plasma Glow Under Nozzle
+            const thrusterGlow = new THREE.Mesh(
+                new THREE.ConeGeometry(2.2, 4.2, 14),
+                new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.75 })
+            );
+            thrusterGlow.rotation.x = Math.PI;
+            thrusterGlow.position.set(38, 1.8, -38);
+            group.add(thrusterGlow);
+
             // Lattice Gantry Tower Next to Rocket
             const gantry = new THREE.Mesh(new THREE.BoxGeometry(4.5, 36, 4.5), new THREE.MeshStandardMaterial({ color: 0xef4444, wireframe: true }));
             gantry.position.set(46, 19, -38);
@@ -976,6 +1211,14 @@ function create6CitiesMap() {
             domeCage.position.set(38, 2.5, 38);
             group.add(domeCage);
 
+            const dishMount = new THREE.Group();
+            dishMount.position.set(38, 11.4, 38);
+            const deepDish = new THREE.Mesh(new THREE.SphereGeometry(3.8, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.38), trimMat);
+            deepDish.rotation.x = Math.PI * 0.72;
+            dishMount.add(deepDish);
+            group.add(dishMount);
+            rotatingElements.push({ mesh: dishMount, speed: 0.75 });
+
             gameColliders.circles.push({ x: c.x + 38, z: c.z + 38, radius: 10.5 });
 
         } else if (c.type === 'rnd_domes') {
@@ -1004,14 +1247,15 @@ function create6CitiesMap() {
                 cage.position.set(dp.x, 2.0, dp.z);
                 group.add(cage);
 
-                const core = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 2.5, 6.5, 12), trimMat);
-                core.position.set(dp.x, 5.0, dp.z);
+                const core = new THREE.Mesh(new THREE.OctahedronGeometry(2.6), trimMat);
+                core.position.set(dp.x, 5.5, dp.z);
                 group.add(core);
+                rotatingElements.push({ mesh: core, speed: 1.4 });
 
                 gameColliders.circles.push({ x: c.x + dp.x, z: c.z + dp.z, radius: 11.2 });
             });
 
-            // Elevated Pressurized Connector Sky-Tubes Between Domes
+            // Complete 4-Way Elevated Pressurized Connector Sky-Tubes Between All 4 Domes
             const tubeX = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, 52, 12), darkMetal);
             tubeX.rotation.z = Math.PI / 2;
             tubeX.position.set(0, 4.5, -35);
@@ -1020,6 +1264,15 @@ function create6CitiesMap() {
             const tubeX2 = tubeX.clone();
             tubeX2.position.set(0, 4.5, 35);
             group.add(tubeX2);
+
+            const tubeZ = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, 52, 12), darkMetal);
+            tubeZ.rotation.x = Math.PI / 2;
+            tubeZ.position.set(-35, 4.5, 0);
+            group.add(tubeZ);
+
+            const tubeZ2 = tubeZ.clone();
+            tubeZ2.position.set(35, 4.5, 0);
+            group.add(tubeZ2);
 
         } else { // cert_vault
             // 4 Hexagonal Security Data Vaults + Orbiting Gyro Ring
@@ -1056,7 +1309,17 @@ function create6CitiesMap() {
             });
         }
 
-        // High-Altitude Hologram City Beacon
+        // Central Plaza Pulsing Hologram Inspection Pad
+        const holoPad = new THREE.Mesh(
+            new THREE.RingGeometry(8.5, 10.8, 36),
+            new THREE.MeshBasicMaterial({ color: c.color, transparent: true, opacity: 0.65, side: THREE.DoubleSide })
+        );
+        holoPad.rotation.x = -Math.PI / 2;
+        holoPad.position.set(0, 0.28, 0);
+        group.add(holoPad);
+        pulsingPads.push(holoPad);
+
+        // High-Altitude Hologram City Beacon + Gyro Ring + Floating 3D Title Banner
         const beacon = new THREE.Mesh(
             new THREE.OctahedronGeometry(3.8),
             new THREE.MeshBasicMaterial({ color: c.color, wireframe: true })
@@ -1064,12 +1327,26 @@ function create6CitiesMap() {
         beacon.position.set(0, 58, 0);
         group.add(beacon);
 
+        const beaconRing = new THREE.Mesh(
+            new THREE.TorusGeometry(6.5, 0.28, 8, 32),
+            new THREE.MeshBasicMaterial({ color: c.color, transparent: true, opacity: 0.65 })
+        );
+        beaconRing.position.set(0, 58, 0);
+        beaconRing.rotation.x = Math.PI / 3;
+        group.add(beaconRing);
+        rotatingElements.push({ mesh: beaconRing, speed: -1.1 });
+
+        const labelSprite = createCityLabelSprite(c.short, `SECTOR 0${cityIdx + 1}`, c.hex);
+        labelSprite.position.set(0, 71, 0);
+        group.add(labelSprite);
+
         // Soft Overhead Accent Light
-        const pLight = new THREE.PointLight(c.color, 1.4, 85);
+        const pLight = new THREE.PointLight(c.color, 1.5, 90);
         pLight.position.set(0, 48, 0);
         group.add(pLight);
 
         scene.add(group);
+        clickableTargets.push(group);
 
         stationBeacons.push({
             id: c.id,
@@ -1112,12 +1389,13 @@ function createLunarRoadways() {
         const length = Math.hypot(dx, dz);
         if (length < 1) return;
 
-        const steps = Math.max(12, Math.ceil(length / 6.0));
+        const steps = Math.max(16, Math.ceil(length / 4.0));
         const dirX = dx / length;
         const dirZ = dz / length;
         const px = dirZ;
         const pz = -dirX;
         const halfW = width * 0.5;
+        const skirtOffset = 0.55;
 
         const positions = [];
         const uvs = [];
@@ -1133,33 +1411,39 @@ function createLunarRoadways() {
             const rx = cx + px * halfW;
             const rz = cz + pz * halfW;
 
+            const lox = cx - px * (halfW + skirtOffset);
+            const loz = cz - pz * (halfW + skirtOffset);
+            const rox = cx + px * (halfW + skirtOffset);
+            const roz = cz + pz * (halfW + skirtOffset);
+
             const hL = getTerrainHeight(lx, lz);
             const hC = getTerrainHeight(cx, cz);
             const hR = getTerrainHeight(rx, rz);
-            const maxSliceH = Math.max(hL, hC, hR);
 
-            // Elevate slightly above local terrain chords so convex slopes never clip the asphalt
-            const ly = Math.max(hL + 0.28, maxSliceH + 0.14);
-            const cy = Math.max(hC + 0.32, maxSliceH + 0.20);
-            const ry = Math.max(hR + 0.28, maxSliceH + 0.14);
+            // Road deck rests cleanly on the graded roadbed + tucked curb skirts
+            const ly = hL + 0.14;
+            const cy = hC + 0.17;
+            const ry = hR + 0.14;
+            const loy = hL - 0.35;
+            const roy = hR - 0.35;
 
-            positions.push(lx, ly, lz, cx, cy, cz, rx, ry, rz);
+            positions.push(
+                lox, loy, loz,
+                lx, ly, lz,
+                cx, cy, cz,
+                rx, ry, rz,
+                rox, roy, roz
+            );
             const vCoord = t * (length / 18.0);
-            uvs.push(0, vCoord, 0.5, vCoord, 1, vCoord);
+            uvs.push(0, vCoord, 0.02, vCoord, 0.5, vCoord, 0.98, vCoord, 1, vCoord);
 
             if (s < steps) {
-                const i0 = s * 3;
-                const i1 = i0 + 1;
-                const i2 = i0 + 2;
-                const i3 = i0 + 3;
-                const i4 = i0 + 4;
-                const i5 = i0 + 5;
-                // Left half quad (CCW +Y upward normal)
-                indices.push(i0, i3, i1);
-                indices.push(i1, i3, i4);
-                // Right half quad (CCW +Y upward normal)
-                indices.push(i1, i4, i2);
-                indices.push(i2, i4, i5);
+                const a = s * 5;
+                const b = a + 5;
+                for (let k = 0; k < 4; k++) {
+                    indices.push(a + k, b + k, a + k + 1);
+                    indices.push(a + k + 1, b + k, b + k + 1);
+                }
             }
         }
 
@@ -1217,31 +1501,36 @@ function createLunarRoadways() {
         }
     }
 
-    const hub = CITIES_CONFIG[0];
-    const outerCities = CITIES_CONFIG.slice(1);
-
-    // 5 Radial Inter-City Highways from Central Hub
-    outerCities.forEach(target => {
-        buildWorldRoadSegment(hub.x, hub.z, target.x, target.z, 15, true);
+    // Build all radial & orbital inter-city highways directly from HIGHWAY_SEGMENTS
+    HIGHWAY_SEGMENTS.forEach(seg => {
+        buildWorldRoadSegment(seg.x1, seg.z1, seg.x2, seg.z2, seg.halfW * 2, true);
     });
 
-    // Outer Orbital Ring Highway
-    for (let i = 0; i < outerCities.length; i++) {
-        const startCity = outerCities[i];
-        const endCity = outerCities[(i + 1) % outerCities.length];
-        buildWorldRoadSegment(startCity.x, startCity.z, endCity.x, endCity.z, 14, true);
-    }
-
-    // Intra-City Boulevards & Rotary Plazas
+    // Intra-City Ring Boulevards, Cross-Avenues & Rotary Plazas
     const centerRingMat = new THREE.MeshBasicMaterial({ color: 0x00f0ff });
     const rotaryMat = new THREE.MeshStandardMaterial({ color: 0x151b26, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+    const innerRingMat = new THREE.MeshStandardMaterial({ color: 0x151b26, roughness: 0.86, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 
     CITIES_CONFIG.forEach(c => {
-        const r = c.radius - 2;
-        buildWorldRoadSegment(c.x, c.z - r, c.x, c.z + r, 15, false);
-        buildWorldRoadSegment(c.x - r, c.z, c.x + r, c.z, 15, false);
-
+        const ringR = c.radius - 16; // 74..79 — clear of all buildings (~61) and inside gates (90..95)
         const padY = getTerrainHeight(c.x, c.z);
+
+        // Cross-avenues connecting the inner ring road through the central rotary
+        buildWorldRoadSegment(c.x, c.z - ringR, c.x, c.z + ringR, 15, false);
+        buildWorldRoadSegment(c.x - ringR, c.z, c.x + ringR, c.z, 15, false);
+
+        // Circular Ring Boulevard inside city perimeter
+        const ringRoad = new THREE.Mesh(new THREE.RingGeometry(ringR - 7.5, ringR + 7.5, 64), innerRingMat);
+        ringRoad.rotation.x = -Math.PI / 2;
+        ringRoad.position.set(c.x, padY + 0.17, c.z);
+        ringRoad.receiveShadow = true;
+        roadsGroup.add(ringRoad);
+
+        const ringDash = new THREE.Mesh(new THREE.RingGeometry(ringR - 0.35, ringR + 0.35, 64), centerRingMat);
+        ringDash.rotation.x = -Math.PI / 2;
+        ringDash.position.set(c.x, padY + 0.21, c.z);
+        roadsGroup.add(ringDash);
+
         const rotary = new THREE.Mesh(new THREE.RingGeometry(11, 21, 32), rotaryMat);
         rotary.rotation.x = -Math.PI / 2;
         rotary.position.set(c.x, padY + 0.19, c.z);
@@ -1431,13 +1720,52 @@ function createOffroadCybertruck() {
         rover.add(lens);
     });
 
-    // Forward Dual Headlight Spotlights
+    roverSpotLights = [];
+    headlightCones = [];
+    thrusterFlames = [];
+
+    // Forward Dual Headlight Spotlights + Soft Volumetric Light Cones (+Z Forward!)
+    const coneGeo = new THREE.ConeGeometry(2.4, 16, 16, 1, true);
+    coneGeo.translate(0, -8, 0);
+    coneGeo.rotateX(-Math.PI / 2); // Tip at z=0, wide flare at z=+16 forward
+    const coneMat = new THREE.MeshBasicMaterial({
+        color: 0xe0f2fe,
+        transparent: true,
+        opacity: 0.06,
+        side: THREE.DoubleSide,
+        depthWrite: false
+    });
+
     [-1.05, 1.05].forEach(dir => {
-        const spot = new THREE.SpotLight(0xf8fafc, 1.75, 42, Math.PI / 5.5, 0.45);
+        const spot = new THREE.SpotLight(0xf8fafc, 1.85, 48, Math.PI / 5.5, 0.45);
         spot.position.set(dir, 1.35, 3.2);
-        spot.target.position.set(dir, -0.5, 24);
+        spot.target.position.set(dir, -0.5, 26);
         rover.add(spot);
         rover.add(spot.target);
+        roverSpotLights.push(spot);
+
+        const cone = new THREE.Mesh(coneGeo, coneMat);
+        cone.position.set(dir, 1.34, 3.35);
+        cone.rotation.x = 0.08;
+        rover.add(cone);
+        headlightCones.push(cone);
+    });
+
+    // Dual Rear Turbo Thruster Glow Cones (Flare when Shift Boost is active)
+    const flameGeo = new THREE.ConeGeometry(0.32, 1.6, 10);
+    flameGeo.rotateX(-Math.PI / 2);
+    const flameMat = new THREE.MeshBasicMaterial({
+        color: 0x00f0ff,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false
+    });
+    [-0.75, 0.75].forEach(fx => {
+        const flame = new THREE.Mesh(flameGeo, flameMat);
+        flame.position.set(fx, 0.78, -3.7);
+        flame.visible = false;
+        rover.add(flame);
+        thrusterFlames.push(flame);
     });
 
     // 5. 37-Inch Offroad Tires, 6-Spoke Beadlock Rims, Red Coilovers & Articulated A-Arms
@@ -1580,32 +1908,235 @@ function updateDust(dt) {
 }
 
 // ==========================================================================
-// 14. LIVE MINIMAP RADAR RENDERER
+// 14. HUD CACHE, SECTOR DIRECTORY, WAYPOINT COMPASS & LIVE RADAR RENDERER
 // ==========================================================================
-function updateRadarMinimap() {
-    const canvas = document.getElementById('radar-canvas');
+function initHUD() {
+    hudRefs.speedVal = document.getElementById('speed-val');
+    hudRefs.boostFill = document.getElementById('boost-fill');
+    hudRefs.zoneEl = document.getElementById('current-zone');
+    hudRefs.radarStatusEl = document.getElementById('radar-status');
+    hudRefs.radarCanvas = document.getElementById('radar-canvas');
+    hudRefs.prompt = document.getElementById('proximity-prompt');
+    hudRefs.promptTitle = document.getElementById('prompt-target-title');
+    hudRefs.mobileInteract = document.getElementById('mobile-interact-btn');
+    hudRefs.exploredCount = document.getElementById('explored-count');
+    hudRefs.sectorDrawer = document.getElementById('sector-drawer');
+    hudRefs.sectorList = document.getElementById('sector-list');
+    hudRefs.sectorMapToggle = document.getElementById('sector-map-toggle');
+    hudRefs.waypointBanner = document.getElementById('waypoint-banner');
+    hudRefs.waypointDot = document.getElementById('waypoint-dot');
+    hudRefs.waypointName = document.getElementById('waypoint-name');
+    hudRefs.waypointArrow = document.getElementById('waypoint-arrow');
+    hudRefs.waypointDist = document.getElementById('waypoint-dist');
+    hudRefs.cameraModeLabel = document.getElementById('camera-mode-label');
+    hudRefs.headlightToggle = document.getElementById('headlight-toggle');
+    hudRefs.audioToggle = document.getElementById('audio-toggle');
+    hudRefs.audioIconOn = document.getElementById('audio-icon-on');
+    hudRefs.audioIconOff = document.getElementById('audio-icon-off');
+    hudRefs.modal = document.getElementById('inspection-modal');
+
+    // Load previously visited sectors safely
+    try {
+        const saved = JSON.parse(localStorage.getItem('lunar_visited_sectors') || '[]');
+        if (Array.isArray(saved)) saved.forEach(id => visitedStations.add(id));
+    } catch (e) {}
+
+    // Setup HiDPI Radar Canvas
+    if (hudRefs.radarCanvas) {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const cssSize = hudRefs.radarCanvas.clientWidth || 96;
+        hudRefs.radarCanvas.width = cssSize * dpr;
+        hudRefs.radarCanvas.height = cssSize * dpr;
+    }
+
+    renderSectorList();
+    updateExploredBadge();
+    updateWaypointUI();
+}
+
+function markStationVisited(stationId) {
+    if (!stationId || visitedStations.has(stationId)) return;
+    visitedStations.add(stationId);
+    try {
+        localStorage.setItem('lunar_visited_sectors', JSON.stringify(Array.from(visitedStations)));
+    } catch (e) {}
+    updateExploredBadge();
+    renderSectorList();
+}
+
+function updateExploredBadge() {
+    if (hudRefs.exploredCount) {
+        hudRefs.exploredCount.innerText = `${visitedStations.size}/${CITIES_CONFIG.length}`;
+    }
+}
+
+function toggleSectorDrawer(forceState) {
+    isSectorDrawerOpen = typeof forceState === 'boolean' ? forceState : !isSectorDrawerOpen;
+    if (hudRefs.sectorDrawer) {
+        hudRefs.sectorDrawer.classList.toggle('hidden', !isSectorDrawerOpen);
+    }
+    if (hudRefs.sectorMapToggle) {
+        hudRefs.sectorMapToggle.setAttribute('aria-expanded', String(isSectorDrawerOpen));
+        hudRefs.sectorMapToggle.classList.toggle('is-active', isSectorDrawerOpen);
+    }
+    if (isSectorDrawerOpen) renderSectorList();
+}
+
+function setWaypoint(cityId) {
+    activeWaypointId = cityId;
+    updateWaypointUI();
+    renderSectorList();
+}
+
+function warpToCity(cityId) {
+    const city = CITIES_CONFIG.find(c => c.id === cityId);
+    if (!city) return;
+
+    // Deploy rover cleanly on the city's clear South cross-boulevard facing the central plaza
+    const targetX = city.x;
+    const targetZ = city.z + 36;
+
+    vehicle.x = targetX;
+    vehicle.z = targetZ;
+    vehicle.y = getTerrainHeight(targetX, targetZ) + 1.18;
+    vehicle.vy = 0;
+    vehicle.speed = 0;
+    vehicle.lateralSpeed = 0;
+    vehicle.angle = Math.PI; // Facing North (-Z) straight down the central avenue
+    vehicle.pitch = 0;
+    vehicle.roll = 0;
+    cameraOrbit.yawOffset = 0;
+    cameraOrbit.pitchOffset = 0;
+
+    if (rover) {
+        rover.position.set(vehicle.x, vehicle.y, vehicle.z);
+        rover.rotation.set(0, vehicle.angle, 0);
+    }
+
+    setWaypoint(null);
+    toggleSectorDrawer(false);
+    playInspectionChime();
+}
+
+function renderSectorList() {
+    if (!hudRefs.sectorList) return;
+    hudRefs.sectorList.innerHTML = '';
+
+    CITIES_CONFIG.forEach(c => {
+        const dist = Math.round(Math.hypot(vehicle.x - c.x, vehicle.z - c.z));
+        const visited = visitedStations.has(c.id);
+        const isTarget = activeWaypointId === c.id;
+
+        const item = document.createElement('div');
+        item.className = `sector-item${isTarget ? ' is-target' : ''}`;
+        item.innerHTML = `
+            <div class="sector-item-info">
+                <span class="sector-swatch" style="background:${c.hex}; box-shadow:0 0 8px ${c.hex}"></span>
+                <div style="min-width:0">
+                    <div class="sector-item-name">${c.short}</div>
+                    <div class="sector-item-meta">
+                        <span>${dist}m</span>
+                        ${visited ? '<span class="sector-visited-tag">✓ VISITED</span>' : '<span>UNEXPLORED</span>'}
+                    </div>
+                </div>
+            </div>
+            <div class="sector-item-actions">
+                <button type="button" class="sector-act-btn locate-btn">${isTarget ? 'LOCKED' : 'LOCATE'}</button>
+                <button type="button" class="sector-act-btn warp-btn">WARP</button>
+            </div>
+        `;
+
+        item.querySelector('.locate-btn').addEventListener('click', () => {
+            setWaypoint(isTarget ? null : c.id);
+        });
+        item.querySelector('.warp-btn').addEventListener('click', () => {
+            warpToCity(c.id);
+        });
+
+        hudRefs.sectorList.appendChild(item);
+    });
+}
+
+function updateWaypointUI() {
+    if (!hudRefs.waypointBanner) return;
+    if (!activeWaypointId) {
+        hudRefs.waypointBanner.classList.add('hidden');
+        return;
+    }
+
+    const target = CITIES_CONFIG.find(c => c.id === activeWaypointId);
+    if (!target) {
+        hudRefs.waypointBanner.classList.add('hidden');
+        return;
+    }
+
+    const dx = target.x - vehicle.x;
+    const dz = target.z - vehicle.z;
+    const dist = Math.hypot(dx, dz);
+
+    // Auto-clear waypoint when rover reaches city plaza
+    if (dist < target.radius * 0.65) {
+        activeWaypointId = null;
+        hudRefs.waypointBanner.classList.add('hidden');
+        renderSectorList();
+        return;
+    }
+
+    hudRefs.waypointBanner.classList.remove('hidden');
+    if (hudRefs.waypointDot) {
+        hudRefs.waypointDot.style.background = target.hex;
+        hudRefs.waypointDot.style.color = target.hex;
+    }
+    if (hudRefs.waypointName) hudRefs.waypointName.innerText = target.short;
+    if (hudRefs.waypointDist) hudRefs.waypointDist.innerText = `${Math.round(dist)}m`;
+
+    if (hudRefs.waypointArrow) {
+        const targetBearing = Math.atan2(dx, dz);
+        const relAngle = vehicle.angle - targetBearing;
+        const deg = (relAngle * 180) / Math.PI;
+        hudRefs.waypointArrow.style.transform = `rotate(${deg.toFixed(1)}deg)`;
+    }
+}
+
+function updateRadarMinimap(dt = 0.016) {
+    const canvas = hudRefs.radarCanvas;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     const w = canvas.width;
     const h = canvas.height;
     const cx = w * 0.5;
     const cy = h * 0.5;
+    const scaleFactor = w / 96;
     const mapScale = (w * 0.42) / 560; // Map [-560, 560] nicely inside radar disc
 
     ctx.clearRect(0, 0, w, h);
 
+    // Subtle rotating radar sweep beam
+    radarSweepAngle = (radarSweepAngle + dt * 1.45) % (Math.PI * 2);
+    const sweepGrad = ctx.createRadialGradient(cx, cy, 2, cx, cy, w * 0.48);
+    sweepGrad.addColorStop(0, 'rgba(0, 240, 255, 0.02)');
+    sweepGrad.addColorStop(1, 'rgba(0, 240, 255, 0.14)');
+    ctx.save();
+    ctx.fillStyle = sweepGrad;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, w * 0.47, radarSweepAngle - 0.55, radarSweepAngle);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
     // Concentric range rings
     ctx.strokeStyle = 'rgba(0, 240, 255, 0.16)';
-    ctx.lineWidth = 1;
-    [16, 30, 44].forEach(r => {
+    ctx.lineWidth = Math.max(1, scaleFactor * 0.75);
+    [16, 30, 43].forEach(r => {
         ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.arc(cx, cy, r * scaleFactor, 0, Math.PI * 2);
         ctx.stroke();
     });
 
     // Highway lines on radar
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-    ctx.lineWidth = 1;
+    ctx.lineWidth = Math.max(1, scaleFactor * 0.75);
     const hub = CITIES_CONFIG[0];
     const outer = CITIES_CONFIG.slice(1);
     outer.forEach(t => {
@@ -1623,12 +2154,32 @@ function updateRadarMinimap() {
         ctx.stroke();
     }
 
-    // City dots
+    // City dots + visited ring + pulsing active waypoint ring
+    const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.006);
     CITIES_CONFIG.forEach(c => {
+        const dotX = cx + c.x * mapScale;
+        const dotY = cy + c.z * mapScale;
+
+        if (activeWaypointId === c.id) {
+            ctx.strokeStyle = c.hex;
+            ctx.lineWidth = 1.4 * scaleFactor;
+            ctx.beginPath();
+            ctx.arc(dotX, dotY, (5.0 + pulse * 2.5) * scaleFactor, 0, Math.PI * 2);
+            ctx.stroke();
+        }
+
         ctx.fillStyle = c.hex;
         ctx.beginPath();
-        ctx.arc(cx + c.x * mapScale, cy + c.z * mapScale, 3.2, 0, Math.PI * 2);
+        ctx.arc(dotX, dotY, 3.2 * scaleFactor, 0, Math.PI * 2);
         ctx.fill();
+
+        if (visitedStations.has(c.id)) {
+            ctx.strokeStyle = '#22c55e';
+            ctx.lineWidth = 1.1 * scaleFactor;
+            ctx.beginPath();
+            ctx.arc(dotX, dotY, 4.6 * scaleFactor, 0, Math.PI * 2);
+            ctx.stroke();
+        }
     });
 
     // Player Rover Marker & Heading Arrow
@@ -1639,10 +2190,10 @@ function updateRadarMinimap() {
     ctx.rotate(-vehicle.angle + Math.PI);
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.moveTo(0, -5);
-    ctx.lineTo(3.5, 4);
-    ctx.lineTo(0, 2);
-    ctx.lineTo(-3.5, 4);
+    ctx.moveTo(0, -5 * scaleFactor);
+    ctx.lineTo(3.5 * scaleFactor, 4 * scaleFactor);
+    ctx.lineTo(0, 2 * scaleFactor);
+    ctx.lineTo(-3.5 * scaleFactor, 4 * scaleFactor);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
@@ -1736,20 +2287,118 @@ function playImpactSound(intensity) {
 }
 
 // ==========================================================================
-// 16. EVENT LISTENERS & CONTROLS
+// 16. EVENT LISTENERS, TOUCH CONTROLS, ORBIT CAMERA & RAYCAST CLICK
 // ==========================================================================
+function cycleCameraMode() {
+    cameraModeIndex = (cameraModeIndex + 1) % CAMERA_MODES.length;
+    cameraOrbit.yawOffset = 0;
+    cameraOrbit.pitchOffset = 0;
+    cameraOrbit.zoom = 1.0;
+    if (hudRefs.cameraModeLabel) {
+        hudRefs.cameraModeLabel.innerText = CAMERA_MODES[cameraModeIndex];
+    }
+}
+
+function toggleHeadlights() {
+    headlightsEnabled = !headlightsEnabled;
+    roverSpotLights.forEach(s => {
+        s.intensity = headlightsEnabled ? 1.85 : 0;
+    });
+    headlightCones.forEach(c => {
+        c.visible = headlightsEnabled;
+    });
+    if (hudRefs.headlightToggle) {
+        hudRefs.headlightToggle.classList.toggle('is-active', headlightsEnabled);
+        hudRefs.headlightToggle.setAttribute('aria-pressed', String(headlightsEnabled));
+    }
+}
+
+function resetRoverToSafeSpot() {
+    vehicle.speed = 0;
+    vehicle.lateralSpeed = 0;
+    vehicle.vy = 0;
+    vehicle.x = 0;
+    vehicle.z = 45;
+    vehicle.y = getTerrainHeight(0, 45) + 1.25;
+    vehicle.angle = Math.PI;
+    vehicle.pitch = 0;
+    vehicle.roll = 0;
+    cameraOrbit.yawOffset = 0;
+    cameraOrbit.pitchOffset = 0;
+}
+
+function bindHoldButton(btnId, keyName) {
+    const btn = document.getElementById(btnId);
+    if (!btn) return;
+    const setPressed = (down) => {
+        initAudio();
+        keys[keyName] = down;
+        btn.classList.toggle('is-pressed', down);
+    };
+    btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        btn.setPointerCapture?.(e.pointerId);
+        setPressed(true);
+    });
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => {
+        btn.addEventListener(ev, () => setPressed(false));
+    });
+}
+
+function handleCanvasClickRay(clientX, clientY) {
+    if (!camera || clickableTargets.length === 0) return;
+    const rect = renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+        ((clientX - rect.left) / rect.width) * 2 - 1,
+        -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(ndc, camera);
+    const hits = raycaster.intersectObjects(clickableTargets, true);
+    if (hits.length > 0) {
+        let obj = hits[0].object;
+        while (obj && !obj.userData?.cityId) obj = obj.parent;
+        if (obj && obj.userData?.cityId) {
+            const cid = obj.userData.cityId;
+            if (activeStationNear === cid) {
+                triggerInspection(cid);
+            } else {
+                setWaypoint(cid);
+                playInspectionChime();
+            }
+        }
+    }
+}
+
 function setupEventListeners() {
     window.addEventListener('resize', onWindowResize);
+    window.addEventListener('blur', () => { keys = {}; });
 
     window.addEventListener('keydown', (e) => {
+        const keyLower = e.key.toLowerCase();
+        if (keyLower === 'escape') {
+            if (isModalOpen) closeModal();
+            else if (isSectorDrawerOpen) toggleSectorDrawer(false);
+            return;
+        }
+        if (keyLower === 'm') {
+            toggleSectorDrawer();
+            return;
+        }
+        if (isModalOpen) return; // Pause vehicle controls while modal is open
+
         initAudio();
-        keys[e.key.toLowerCase()] = true;
+        keys[keyLower] = true;
         keys[e.code] = true;
 
-        if (e.key.toLowerCase() === 'e') {
+        if (keyLower === 'e') {
             triggerInspection();
-        } else if (e.key === 'Escape') {
-            closeModal();
+        } else if (keyLower === 'c') {
+            cycleCameraMode();
+        } else if (keyLower === 'h') {
+            toggleHeadlights();
+        } else if (keyLower === 'r') {
+            resetRoverToSafeSpot();
         }
     });
 
@@ -1758,27 +2407,131 @@ function setupEventListeners() {
         keys[e.code] = false;
     });
 
-    const audioToggleBtn = document.getElementById('audio-toggle');
-    if (audioToggleBtn) {
-        audioToggleBtn.addEventListener('click', () => {
+    // Pointer Orbit & Click-to-Target on 3D Canvas
+    const canvas = renderer.domElement;
+    if (canvas) {
+        canvas.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0 && e.pointerType === 'mouse') return;
+            cameraOrbit.dragging = true;
+            cameraOrbit.moved = false;
+            cameraOrbit.pointerId = e.pointerId;
+            cameraOrbit.startX = e.clientX;
+            cameraOrbit.startY = e.clientY;
+            cameraOrbit.lastX = e.clientX;
+            cameraOrbit.lastY = e.clientY;
+        });
+
+        window.addEventListener('pointermove', (e) => {
+            if (!cameraOrbit.dragging || e.pointerId !== cameraOrbit.pointerId) return;
+            const dx = e.clientX - cameraOrbit.lastX;
+            const dy = e.clientY - cameraOrbit.lastY;
+            cameraOrbit.lastX = e.clientX;
+            cameraOrbit.lastY = e.clientY;
+            if (Math.hypot(e.clientX - cameraOrbit.startX, e.clientY - cameraOrbit.startY) > 6) {
+                cameraOrbit.moved = true;
+            }
+            cameraOrbit.yawOffset -= dx * 0.0055;
+            cameraOrbit.pitchOffset = Math.max(-0.22, Math.min(0.65, cameraOrbit.pitchOffset + dy * 0.004));
+            cameraOrbit.idleTimer = 0;
+        });
+
+        window.addEventListener('pointerup', (e) => {
+            if (!cameraOrbit.dragging || e.pointerId !== cameraOrbit.pointerId) return;
+            const wasClick = !cameraOrbit.moved;
+            cameraOrbit.dragging = false;
+            cameraOrbit.pointerId = null;
+            if (wasClick && !isModalOpen) {
+                handleCanvasClickRay(e.clientX, e.clientY);
+            }
+        });
+
+        canvas.addEventListener('wheel', (e) => {
+            if (isModalOpen) return;
+            e.preventDefault();
+            cameraOrbit.zoom = Math.max(0.68, Math.min(1.85, cameraOrbit.zoom + e.deltaY * 0.0008));
+        }, { passive: false });
+    }
+
+    // Audio toggle button with SVG state switch
+    if (hudRefs.audioToggle) {
+        hudRefs.audioToggle.addEventListener('click', () => {
             soundEnabled = !soundEnabled;
-            audioToggleBtn.style.opacity = soundEnabled ? '1' : '0.45';
+            hudRefs.audioToggle.classList.toggle('is-muted', !soundEnabled);
+            hudRefs.audioToggle.setAttribute('aria-pressed', String(soundEnabled));
+            if (hudRefs.audioIconOn) hudRefs.audioIconOn.classList.toggle('is-hidden', !soundEnabled);
+            if (hudRefs.audioIconOff) hudRefs.audioIconOff.classList.toggle('is-hidden', soundEnabled);
             if (!soundEnabled && engineGain && audioCtx) {
                 engineGain.gain.setValueAtTime(0, audioCtx.currentTime);
             }
         });
     }
 
+    // Camera & Headlight HUD buttons
+    const camBtn = document.getElementById('camera-toggle');
+    if (camBtn) camBtn.addEventListener('click', cycleCameraMode);
+    if (hudRefs.headlightToggle) hudRefs.headlightToggle.addEventListener('click', toggleHeadlights);
+
+    // Sector Map Drawer & Radar Click
+    if (hudRefs.sectorMapToggle) hudRefs.sectorMapToggle.addEventListener('click', () => toggleSectorDrawer());
+    const radarBtn = document.getElementById('radar-widget-btn');
+    if (radarBtn) radarBtn.addEventListener('click', () => toggleSectorDrawer());
+    const drawerClose = document.getElementById('sector-drawer-close');
+    if (drawerClose) drawerClose.addEventListener('click', () => toggleSectorDrawer(false));
+
+    // Waypoint Banner buttons
+    const warpBtn = document.getElementById('waypoint-warp-btn');
+    if (warpBtn) warpBtn.addEventListener('click', () => { if (activeWaypointId) warpToCity(activeWaypointId); });
+    const clearWpBtn = document.getElementById('waypoint-clear-btn');
+    if (clearWpBtn) clearWpBtn.addEventListener('click', () => setWaypoint(null));
+
+    // Proximity Prompt & Mobile Interact Click
+    if (hudRefs.prompt) {
+        hudRefs.prompt.addEventListener('click', () => {
+            initAudio();
+            triggerInspection();
+        });
+    }
+    if (hudRefs.mobileInteract) {
+        hudRefs.mobileInteract.addEventListener('click', () => {
+            initAudio();
+            triggerInspection();
+        });
+    }
+
+    // Touch Driving Buttons
+    bindHoldButton('touch-left', 'a');
+    bindHoldButton('touch-right', 'd');
+    bindHoldButton('touch-gas', 'w');
+    bindHoldButton('touch-brake', ' ');
+    bindHoldButton('touch-boost', 'shift');
+
+    // Modal Actions, Backdrop Close & Prev/Next Sector
     const modalClose = document.getElementById('modal-close');
     const modalExit = document.getElementById('modal-exit-btn');
+    const modalPrev = document.getElementById('modal-prev-btn');
+    const modalNext = document.getElementById('modal-next-btn');
     if (modalClose) modalClose.addEventListener('click', closeModal);
     if (modalExit) modalExit.addEventListener('click', closeModal);
+    if (hudRefs.modal) {
+        hudRefs.modal.addEventListener('click', (e) => {
+            if (e.target === hudRefs.modal) closeModal();
+        });
+    }
+    if (modalPrev) modalPrev.addEventListener('click', () => stepModalStation(-1));
+    if (modalNext) modalNext.addEventListener('click', () => stepModalStation(1));
 }
 
 function onWindowResize() {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
+
+    if (hudRefs.radarCanvas) {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const cssSize = hudRefs.radarCanvas.clientWidth || 96;
+        hudRefs.radarCanvas.width = cssSize * dpr;
+        hudRefs.radarCanvas.height = cssSize * dpr;
+    }
 }
 
 // ==========================================================================
@@ -1797,36 +2550,60 @@ function checkProximity() {
         }
     }
 
-    const prompt = document.getElementById('proximity-prompt');
-    const targetTitle = document.getElementById('prompt-target-title');
-    const zoneEl = document.getElementById('current-zone');
-    const radarStatusEl = document.getElementById('radar-status');
+    const nextZoneId = closestStation ? closestStation.id : (rover.position.z < -260 ? 'mountain_pass' : 'highways');
 
     if (closestStation) {
         activeStationNear = closestStation.id;
-        if (targetTitle) targetTitle.innerText = closestStation.name;
-        if (prompt) prompt.classList.remove('hidden');
-        if (zoneEl) {
-            zoneEl.innerText = closestStation.short;
-            zoneEl.style.color = closestStation.color;
+        markStationVisited(closestStation.id);
+        if (lastZoneId !== nextZoneId) {
+            if (hudRefs.promptTitle) hudRefs.promptTitle.innerText = closestStation.name;
+            if (hudRefs.prompt) hudRefs.prompt.classList.remove('hidden');
+            if (hudRefs.mobileInteract) hudRefs.mobileInteract.classList.remove('hidden');
+            if (hudRefs.zoneEl) {
+                hudRefs.zoneEl.innerText = closestStation.short;
+                hudRefs.zoneEl.style.color = closestStation.color;
+            }
         }
-        if (radarStatusEl) radarStatusEl.innerText = 'LOCKED';
+        if (lastRadarStatus !== 'LOCKED' && hudRefs.radarStatusEl) {
+            hudRefs.radarStatusEl.innerText = 'LOCKED';
+            lastRadarStatus = 'LOCKED';
+        }
     } else {
         activeStationNear = null;
-        if (prompt) prompt.classList.add('hidden');
-        if (zoneEl) {
-            zoneEl.innerText = 'LUNAR HIGHWAYS';
-            zoneEl.style.color = '#00f0ff';
+        if (lastZoneId !== nextZoneId) {
+            if (hudRefs.prompt) hudRefs.prompt.classList.add('hidden');
+            if (hudRefs.mobileInteract) hudRefs.mobileInteract.classList.add('hidden');
+            if (hudRefs.zoneEl) {
+                hudRefs.zoneEl.innerText = nextZoneId === 'mountain_pass' ? 'MOUNTAIN PASS' : 'LUNAR HIGHWAYS';
+                hudRefs.zoneEl.style.color = nextZoneId === 'mountain_pass' ? '#fca5a5' : '#00f0ff';
+            }
         }
-        if (radarStatusEl) radarStatusEl.innerText = 'SCANNING';
+        const targetStatus = activeWaypointId ? 'TRACKING' : 'SCANNING';
+        if (lastRadarStatus !== targetStatus && hudRefs.radarStatusEl) {
+            hudRefs.radarStatusEl.innerText = targetStatus;
+            lastRadarStatus = targetStatus;
+        }
     }
+    lastZoneId = nextZoneId;
 }
 
-function triggerInspection() {
-    if (!activeStationNear) return;
-    const data = STATIONS_DATA[activeStationNear];
+function stepModalStation(dir) {
+    const ids = CITIES_CONFIG.map(c => c.id);
+    const idx = ids.indexOf(currentModalStationId);
+    const nextIdx = (idx + dir + ids.length) % ids.length;
+    triggerInspection(ids[nextIdx]);
+}
+
+function triggerInspection(explicitStationId) {
+    const targetId = explicitStationId || activeStationNear;
+    if (!targetId) return;
+    const data = STATIONS_DATA[targetId];
     if (!data) return;
 
+    currentModalStationId = targetId;
+    isModalOpen = true;
+    keys = {};
+    markStationVisited(targetId);
     playInspectionChime();
 
     document.getElementById('modal-category').innerText = data.category;
@@ -1840,21 +2617,20 @@ function triggerInspection() {
 
     let linksHTML = '';
     data.links.forEach(l => {
-        linksHTML += `<a href="${l.url}" target="_blank" class="modal-link-btn"><i class="${l.icon}"></i> ${l.text}</a>`;
+        linksHTML += `<a href="${l.url}" target="_blank" rel="noopener noreferrer" class="modal-link-btn"><i class="${l.icon}"></i> ${l.text}</a>`;
     });
     document.getElementById('modal-links').innerHTML = linksHTML;
 
-    const modal = document.getElementById('inspection-modal');
-    if (modal) modal.classList.remove('hidden');
+    if (hudRefs.modal) hudRefs.modal.classList.remove('hidden');
 }
 
 function closeModal() {
-    const modal = document.getElementById('inspection-modal');
-    if (modal) modal.classList.add('hidden');
+    isModalOpen = false;
+    if (hudRefs.modal) hudRefs.modal.classList.add('hidden');
 }
 
 // ==========================================================================
-// 18. DELTA-TIME OFFROAD PHYSICS, SUSPENSION & CHASE CAMERA LOOP
+// 18. DELTA-TIME OFFROAD PHYSICS, BOOST, ORBIT CAMERA & RENDER LOOP
 // ==========================================================================
 function animate() {
     requestAnimationFrame(animate);
@@ -1862,9 +2638,28 @@ function animate() {
     const dt = Math.min(clock.getDelta(), 0.05);
     if (dt <= 0) return;
 
-    const throttle = (keys['w'] || keys['arrowup']) ? 1 : ((keys['s'] || keys['arrowdown']) ? -1 : 0);
-    const steerInput = (keys['a'] || keys['arrowleft'] ? 1 : 0) - (keys['d'] || keys['arrowright'] ? 1 : 0);
-    const handbrake = !!keys[' '];
+    const throttle = isModalOpen ? 0 : ((keys['w'] || keys['arrowup']) ? 1 : ((keys['s'] || keys['arrowdown']) ? -1 : 0));
+    const steerInput = isModalOpen ? 0 : ((keys['a'] || keys['arrowleft'] ? 1 : 0) - (keys['d'] || keys['arrowright'] ? 1 : 0));
+    const handbrake = !isModalOpen && !!keys[' '];
+    const wantsBoost = !isModalOpen && !handbrake && throttle > 0 && (!!keys['shift'] || !!keys['ShiftLeft'] || !!keys['ShiftRight']);
+
+    if (wantsBoost && vehicle.boostEnergy > 0.04) {
+        vehicle.isBoosting = true;
+        vehicle.boostEnergy = Math.max(0, vehicle.boostEnergy - 0.34 * dt);
+    } else {
+        vehicle.isBoosting = false;
+        vehicle.boostEnergy = Math.min(1, vehicle.boostEnergy + 0.22 * dt);
+    }
+
+    if (hudRefs.boostFill) {
+        hudRefs.boostFill.style.width = `${Math.round(vehicle.boostEnergy * 100)}%`;
+        hudRefs.boostFill.style.background = vehicle.isBoosting
+            ? 'linear-gradient(90deg, #f59e0b, #00f0ff)'
+            : 'linear-gradient(90deg, #00f0ff, #38bdf8)';
+    }
+
+    const activeTopSpeed = vehicle.isBoosting ? vehicle.boostSpeed : vehicle.maxSpeed;
+    const activeAccel = vehicle.isBoosting ? vehicle.acceleration * 1.55 : vehicle.acceleration;
 
     // 1. Longitudinal Acceleration, Braking & Coast Drag
     if (handbrake) {
@@ -1872,7 +2667,11 @@ function animate() {
         if (vehicle.speed > 0) vehicle.speed = Math.max(0, vehicle.speed - drop);
         else vehicle.speed = Math.min(0, vehicle.speed + drop);
     } else if (throttle > 0) {
-        vehicle.speed = Math.min(vehicle.speed + vehicle.acceleration * dt, vehicle.maxSpeed);
+        if (vehicle.speed < activeTopSpeed) {
+            vehicle.speed = Math.min(vehicle.speed + activeAccel * dt, activeTopSpeed);
+        } else {
+            vehicle.speed = Math.max(activeTopSpeed, vehicle.speed - vehicle.coastDrag * 1.6 * dt);
+        }
     } else if (throttle < 0) {
         const decel = vehicle.speed > 0 ? vehicle.brakeForce : vehicle.acceleration * 0.75;
         vehicle.speed = Math.max(vehicle.speed - decel * dt, vehicle.reverseMax);
@@ -1882,16 +2681,24 @@ function animate() {
         else if (vehicle.speed < 0) vehicle.speed = Math.min(0, vehicle.speed + drag);
     }
 
-    // Reactive Taillight Glow on Brake / Reverse
+    // Reactive Taillight Glow & Boost Thruster Plumes
     if (rearLightMat) {
         const brakingOrReverse = handbrake || throttle < 0;
         rearLightMat.color.setHex(brakingOrReverse ? 0xff1e38 : 0x7f1d1d);
+    }
+    for (let i = 0; i < thrusterFlames.length; i++) {
+        const f = thrusterFlames[i];
+        f.visible = vehicle.isBoosting;
+        if (vehicle.isBoosting) {
+            const flicker = 0.85 + Math.random() * 0.45;
+            f.scale.set(1, 1, flicker);
+        }
     }
 
     // 2. Speed-Dependent Ackermann Steering & Subtle Handbrake Drift Slip
     const absSpeed = Math.abs(vehicle.speed);
     const speedNorm = Math.min(1, absSpeed / vehicle.maxSpeed);
-    const turnAuthority = Math.min(1, absSpeed / 12.0) * (1.0 - speedNorm * 0.36); // Zero tank-spinning at standstill!
+    const turnAuthority = Math.min(1, absSpeed / 12.0) * (1.0 - Math.min(0.4, speedNorm * 0.34));
     const dirSign = vehicle.speed >= 0 ? 1 : -1;
 
     if (steerInput !== 0 && absSpeed > 0.4) {
@@ -1918,7 +2725,7 @@ function animate() {
     const collisionResult = resolveCollisions(boundedX, boundedZ, 2.35);
     if (collisionResult.collided) {
         if (absSpeed > 8.0) {
-            playImpactSound(speedNorm);
+            playImpactSound(Math.min(1, speedNorm));
             vehicle.speed *= -0.22;
         } else {
             vehicle.speed *= 0.25;
@@ -1945,8 +2752,8 @@ function animate() {
 
     const frontAvg = (groundY[0] + groundY[1]) * 0.5;
     const rearAvg = (groundY[2] + groundY[3]) * 0.5;
-    const minusXAvg = (groundY[0] + groundY[2]) * 0.5; // Car Right side (-X when facing +Z)
-    const plusXAvg = (groundY[1] + groundY[3]) * 0.5;  // Car Left side (+X when facing +Z)
+    const minusXAvg = (groundY[0] + groundY[2]) * 0.5;
+    const plusXAvg = (groundY[1] + groundY[3]) * 0.5;
     const avgGroundY = (groundY[0] + groundY[1] + groundY[2] + groundY[3]) * 0.25;
 
     const rideHeight = 1.18;
@@ -1954,7 +2761,6 @@ function animate() {
     const compression = targetChassisY - vehicle.y;
 
     if (compression > -0.15) {
-        // Grounded: Spring-Damper suspension support
         vehicle.grounded = true;
         const springForce = compression * 95.0 - vehicle.vy * 14.0;
         vehicle.vy += springForce * dt;
@@ -1964,17 +2770,15 @@ function animate() {
             if (vehicle.vy < 0) vehicle.vy = 0;
         }
     } else {
-        // Airborne off crater rims / hill crests!
         vehicle.grounded = false;
-        vehicle.vy -= 26.0 * dt; // Gravity
+        vehicle.vy -= 26.0 * dt;
         vehicle.y += vehicle.vy * dt;
     }
 
-    // Correct 'YXZ' Pitch, Terrain Roll & Dynamic Cornering Body Lean
     const targetPitch = -Math.atan2(frontAvg - rearAvg, 3.9);
     const targetTerrainRoll = Math.atan2(plusXAvg - minusXAvg, 4.1);
-    const cornerLean = steerInput * speedNorm * 0.065;
-    const accelSquat = (throttle > 0 ? -0.035 : (handbrake || throttle < 0 ? 0.045 : 0)) * (vehicle.grounded ? 1 : 0);
+    const cornerLean = steerInput * Math.min(1, speedNorm) * 0.065;
+    const accelSquat = (throttle > 0 ? (vehicle.isBoosting ? -0.055 : -0.035) : (handbrake || throttle < 0 ? 0.045 : 0)) * (vehicle.grounded ? 1 : 0);
 
     const smoothAttitude = 1 - Math.exp(-10 * dt);
     vehicle.pitch += ((targetPitch + accelSquat) - vehicle.pitch) * smoothAttitude;
@@ -2010,52 +2814,102 @@ function animate() {
         }
     });
 
-    // 6. Regolith Dust Trail Behind Rear Tires
+    // 6. Regolith Dust Trail Behind Rear Tires (Extra intense on boost/drift)
     dustTimer += dt;
-    if (vehicle.grounded && absSpeed > 14 && dustTimer > 0.045) {
+    const dustInterval = vehicle.isBoosting ? 0.025 : 0.045;
+    if (vehicle.grounded && absSpeed > 12 && dustTimer > dustInterval) {
         dustTimer = 0;
         [-1.95, 1.95].forEach(sideX => {
             const wx = vehicle.x + (sideX * cosA - 2.3 * sinA);
             const wz = vehicle.z + (-sideX * sinA - 2.3 * cosA);
-            spawnDust(wx, vehicle.y - 1.0, wz, sinA, cosA, speedNorm);
+            spawnDust(wx, vehicle.y - 1.0, wz, sinA, cosA, Math.min(1.35, speedNorm));
         });
     }
     updateDust(dt);
 
-    // 7. Dynamic Velocity-Reactive 3rd-Person Chase Camera
-    const targetFov = 58 + speedNorm * 9.5;
+    // 7. Interactive Multi-Mode Orbit & Velocity-Reactive Camera
+    if (!cameraOrbit.dragging) {
+        cameraOrbit.idleTimer += dt;
+        if (absSpeed > 6 && cameraOrbit.idleTimer > 2.2) {
+            const recenter = 1 - Math.exp(-2.8 * dt);
+            cameraOrbit.yawOffset += (0 - cameraOrbit.yawOffset) * recenter;
+            cameraOrbit.pitchOffset += (0 - cameraOrbit.pitchOffset) * recenter;
+        }
+    }
+
+    const camMode = CAMERA_MODES[cameraModeIndex];
+    let baseBack = 16.5;
+    let baseHeight = 7.4;
+    let baseFov = 58;
+    let lookAhead = 7.5 + speedNorm * 6.0;
+
+    if (camMode === 'CLOSE') {
+        baseBack = 11.2;
+        baseHeight = 4.6;
+        baseFov = 62;
+        lookAhead = 9.0 + speedNorm * 6.5;
+    } else if (camMode === 'DRONE') {
+        baseBack = 32.0;
+        baseHeight = 20.5;
+        baseFov = 54;
+        lookAhead = 4.0;
+    }
+
+    const targetFov = baseFov + speedNorm * 9.0 + (vehicle.isBoosting ? 4.5 : 0);
     camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-6 * dt));
     camera.updateProjectionMatrix();
 
-    const camBack = 16.5 + speedNorm * 3.5;
-    const camHeight = 7.4 + speedNorm * 1.4;
-    const idealCamPos = new THREE.Vector3(
-        vehicle.x - sinA * camBack,
-        Math.max(avgGroundY + 3.5, vehicle.y + camHeight),
-        vehicle.z - cosA * camBack
-    );
-    camera.position.lerp(idealCamPos, 1 - Math.exp(-7.5 * dt));
+    const orbitAngle = vehicle.angle + cameraOrbit.yawOffset;
+    const camBack = (baseBack + speedNorm * 3.5) * cameraOrbit.zoom;
+    const camHeight = (baseHeight + speedNorm * 1.4 + cameraOrbit.pitchOffset * 18.0) * cameraOrbit.zoom;
 
-    const lookAhead = 7.5 + speedNorm * 6.0;
+    const idealCamPos = new THREE.Vector3(
+        vehicle.x - Math.sin(orbitAngle) * camBack,
+        Math.max(avgGroundY + 2.8, vehicle.y + camHeight),
+        vehicle.z - Math.cos(orbitAngle) * camBack
+    );
+    camera.position.lerp(idealCamPos, 1 - Math.exp(-8.5 * dt));
+
     camera.lookAt(
         vehicle.x + sinA * lookAhead,
         vehicle.y + 1.85,
         vehicle.z + cosA * lookAhead
     );
 
-    // 8. Animate City Beacons, Radar Dishes & Update HUD + Audio
+    // Track Directional Sunlight & Shadows Around the Rover Across Entire Map
+    if (sunLight) {
+        sunLight.position.set(vehicle.x + 150, vehicle.y + 220, vehicle.z + 120);
+        sunLight.target.position.set(vehicle.x, vehicle.y, vehicle.z);
+        sunLight.target.updateMatrixWorld();
+    }
+
+    // 8. Animate City Beacons, Radar Dishes, Pulsing Pads & Update HUD + Audio
+    const elapsed = clock.elapsedTime;
     for (let i = 0; i < stationBeacons.length; i++) {
-        if (stationBeacons[i].beaconMesh) stationBeacons[i].beaconMesh.rotation.y += 1.5 * dt;
+        const st = stationBeacons[i];
+        if (st.beaconMesh) {
+            st.beaconMesh.rotation.y += 1.5 * dt;
+            st.beaconMesh.position.y = 58 + Math.sin(elapsed * 2.2 + i) * 1.6;
+        }
     }
     for (let i = 0; i < rotatingElements.length; i++) {
         rotatingElements[i].mesh.rotation.y += rotatingElements[i].speed * dt;
     }
+    for (let i = 0; i < pulsingPads.length; i++) {
+        const pad = pulsingPads[i];
+        const s = 1.0 + 0.12 * Math.sin(elapsed * 3.0 + i);
+        pad.scale.set(s, s, 1);
+    }
 
-    const speedUI = document.getElementById('speed-val');
-    if (speedUI) speedUI.innerText = `${Math.round(speedNorm * 118)}`;
+    const kmhText = `${Math.round((absSpeed / vehicle.maxSpeed) * 118)}`;
+    if (hudRefs.speedVal && kmhText !== lastSpeedText) {
+        hudRefs.speedVal.innerText = kmhText;
+        lastSpeedText = kmhText;
+    }
 
-    updateEngineAudio(speedNorm);
-    updateRadarMinimap();
+    updateEngineAudio(Math.min(1.25, absSpeed / vehicle.maxSpeed));
+    updateRadarMinimap(dt);
+    updateWaypointUI();
     checkProximity();
 
     renderer.render(scene, camera);
