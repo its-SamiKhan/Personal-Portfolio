@@ -143,7 +143,7 @@
 .scroll-top {
     position: fixed;
     right: 30px;
-    bottom: 30px;
+    bottom: 84px;
     width: 40px;
     height: 40px;
     background-color: var(--main-color);
@@ -2134,4 +2134,113 @@ textarea {
 
 [data-aos="flip-right"].aos-animate {
     transform: perspective(2500px) rotateY(0) !important;
+}
+
+/* Floating 2D / 3D Mode Switcher Pill (Right Corner) */
+.mode-switcher-pill {
+    position: fixed;
+    right: 30px;
+    bottom: 28px;
+    z-index: 100;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.45rem;
+    border-radius: 999px;
+    background-color: rgba(var(--second-bg-color-rgb), 0.75);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(var(--main-color-rgb), 0.35);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+}
+
+.mode-pill-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.65rem 1.2rem;
+    border-radius: 999px;
+    font-size: 1.25rem;
+    font-weight: 500;
+    line-height: 1;
+    letter-spacing: 0.02em;
+    color: var(--text-color);
+    user-select: none;
+    white-space: nowrap;
+}
+
+.mode-pill-item.active {
+    background-color: rgba(var(--main-color-rgb), 0.18);
+    color: var(--main-color);
+    border: 1px solid rgba(var(--main-color-rgb), 0.35);
+    font-weight: 600;
+}
+
+.mode-pill-3d {
+    opacity: 0.88;
+    cursor: pointer;
+    border: 1px solid transparent;
+    transition: background-color 0.25s ease, color 0.25s ease, opacity 0.25s ease, box-shadow 0.25s ease, transform 0.2s ease;
+}
+
+.mode-pill-3d:hover {
+    opacity: 1;
+    background-color: var(--main-color);
+    color: var(--bg-color);
+    box-shadow: 0 0 14px rgba(var(--main-color-rgb), 0.45);
+    transform: translateY(-1px);
+}
+
+.mode-live-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background-color: var(--main-color);
+    box-shadow: 0 0 6px var(--main-color);
+    animation: modePulse 2s ease-in-out infinite;
+    flex-shrink: 0;
+}
+
+.mode-pill-3d:hover .mode-live-dot {
+    background-color: var(--bg-color);
+    box-shadow: none;
+}
+
+.mode-cube-icon {
+    flex-shrink: 0;
+    opacity: 0.9;
+}
+
+@keyframes modePulse {
+    0%, 100% {
+        opacity: 1;
+        transform: scale(1);
+    }
+    50% {
+        opacity: 0.45;
+        transform: scale(0.85);
+    }
+}
+
+[data-theme="light"] .mode-switcher-pill {
+    background-color: rgba(var(--second-bg-color-rgb), 0.88);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+}
+
+@media (max-width: 768px) {
+    .mode-switcher-pill {
+        right: 18px;
+        bottom: 18px;
+        padding: 0.35rem;
+    }
+
+    .mode-pill-item {
+        padding: 0.55rem 1rem;
+        font-size: 1.15rem;
+    }
+
+    .scroll-top {
+        right: 18px;
+        bottom: 72px;
+    }
 }

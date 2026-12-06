@@ -1,0 +1,9 @@
+node_modules/
+interactive-space/node_modules/
+.DS_Store
+**/.DS_Store
+dist/
+dist-space/
+.vercel
+.env
+.env.local
