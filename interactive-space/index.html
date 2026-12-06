@@ -109,16 +109,22 @@
           </div>
         </div>
 
-        <!-- Minimal Telemetry -->
-        <div class="telemetry-group">
-          <div class="stat-item">
-            <span class="stat-label">VELOCITY</span>
-            <div class="stat-value"><span id="speed-val">0</span> <small>KM/H</small></div>
+        <!-- Minimal Telemetry + Live Radar -->
+        <div class="hud-telemetry-wrap">
+          <div class="telemetry-group">
+            <div class="stat-item">
+              <span class="stat-label">VELOCITY</span>
+              <div class="stat-value"><span id="speed-val">0</span> <small>KM/H</small></div>
+            </div>
+            <div class="stat-divider"></div>
+            <div class="stat-item">
+              <span class="stat-label">RADAR</span>
+              <div id="radar-status" class="stat-value text-accent">ONLINE</div>
+            </div>
           </div>
-          <div class="stat-divider"></div>
-          <div class="stat-item">
-            <span class="stat-label">RADAR</span>
-            <div class="stat-value text-accent">LOCKED</div>
+
+          <div class="radar-widget" title="Lunar Sector Radar">
+            <canvas id="radar-canvas" width="96" height="96"></canvas>
           </div>
         </div>
       </footer>
