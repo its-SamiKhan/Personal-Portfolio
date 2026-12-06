@@ -1123,6 +1123,7 @@ function create6CitiesMap() {
             const silo = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.5, 18, 16), darkMetal);
             silo.position.set(-45, 9, -24);
             group.add(silo);
+            gameColliders.circles.push({ x: c.x - 45, z: c.z - 24, radius: 3.6 });
             const siloRing = new THREE.Mesh(new THREE.TorusGeometry(3.5, 0.3, 8, 20), trimMat);
             siloRing.rotation.x = Math.PI / 2;
             siloRing.position.set(-45, 14, -24);
@@ -1186,6 +1187,7 @@ function create6CitiesMap() {
             const gantry = new THREE.Mesh(new THREE.BoxGeometry(4.5, 36, 4.5), new THREE.MeshStandardMaterial({ color: 0xef4444, wireframe: true }));
             gantry.position.set(46, 19, -38);
             group.add(gantry);
+            gameColliders.boxes.push({ x: c.x + 46, z: c.z - 38, hw: 2.4, hd: 2.4 });
 
             gameColliders.circles.push({ x: c.x + 38, z: c.z - 38, radius: 11.5 });
 
@@ -1380,6 +1382,7 @@ function createLunarRoadways() {
     const lightPostMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.9, roughness: 0.25 });
     const lightGlowMat = new THREE.MeshBasicMaterial({ color: 0x00f0ff });
     const poleGeo = new THREE.CylinderGeometry(0.18, 0.28, 7.5, 6);
+    const poleBaseGeo = new THREE.CylinderGeometry(0.45, 0.58, 0.45, 8);
     const armGeo = new THREE.BoxGeometry(2.2, 0.22, 0.25);
     const headGeo = new THREE.BoxGeometry(1.1, 0.28, 0.55);
 
@@ -1484,8 +1487,14 @@ function createLunarRoadways() {
                 post.position.set(lx, ly, lz);
                 post.rotation.y = roadYaw;
 
+                const poleBase = new THREE.Mesh(poleBaseGeo, lightPostMat);
+                poleBase.position.y = 0.22;
+                poleBase.castShadow = true;
+                post.add(poleBase);
+
                 const pole = new THREE.Mesh(poleGeo, lightPostMat);
                 pole.position.y = 3.75;
+                pole.castShadow = true;
                 post.add(pole);
 
                 const arm = new THREE.Mesh(armGeo, lightPostMat);
@@ -1497,6 +1506,9 @@ function createLunarRoadways() {
                 post.add(head);
 
                 roadsGroup.add(post);
+
+                // Register solid collision radius for each highway light pole
+                gameColliders.circles.push({ x: lx, z: lz, radius: 0.65 });
             }
         }
     }
